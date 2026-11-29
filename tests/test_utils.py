@@ -3,7 +3,7 @@ import math
 import numpy as np
 import pandas as pd
 
-from data_cleaning_agent.utils import check_cleaned_data, outlier_bounds, whole_number_columns
+from data_cleaning_agent.utils import check_cleaned_data, cleaning_report, outlier_bounds, whole_number_columns
 
 
 def test_whole_number_columns():
@@ -109,3 +109,39 @@ def test_check_outliers_set_na_and_winsorize():
 def test_check_passes_on_text_only_data():
     raw = pd.DataFrame({"name": ["a", "b"], "city": ["x", None]})
     assert check_cleaned_data(raw, raw, fill_missing=False, outlier_action="winsorize") == []
+
+
+def test_report_columns_statuses():
+    raw = pd.DataFrame({"name": ["a", "b", "c"], "age": [28.0, np.nan, 45.0], "employee_id": ["E1", np.nan, np.nan]})
+    cleaned = pd.DataFrame({"name": ["a", "b", "c"], "age": [28.0, 37.0, 45.0], "age_missing": [False, True, False]})
+    report = cleaning_report(raw, cleaned, "nothing")
+    assert (report["rows_before"], report["rows_after"]) == (3, 3)
+    table = report["columns"]
+    assert list(table["column"]) == ["name", "age", "employee_id", "age_missing"]
+    assert list(table["status"]) == ["kept", "kept", "dropped", "added"]
+    by_col = table.set_index("column")
+    assert (by_col.loc["age", "blanks_before"], by_col.loc["age", "blanks_after"]) == (1, 0)
+    assert by_col.loc["employee_id", "blanks_before"] == 2
+    assert pd.isna(by_col.loc["employee_id", "blanks_after"])
+    assert pd.isna(by_col.loc["age_missing", "type_before"])
+
+
+def test_report_outliers_section():
+    raw = pd.DataFrame({"name": list("abcdefghij"), "age": [float(a) for a in AGES]})
+    cap = outlier_bounds(raw)["age"]["cap_high"]
+    cleaned = raw.assign(age=[float(a) for a in AGES[:-1]] + [float(cap)])
+    row = cleaning_report(raw, cleaned, "winsorize")["outliers"].iloc[0]
+    assert row["column"] == "age"
+    assert (row["n_low"], row["n_high"]) == (0, 1)
+    assert row["action"] == "winsorize"
+    assert row["cap_high"] == cap
+    assert (row["max_before"], row["max_after"]) == (200, cap)
+
+
+def test_report_no_outliers_is_empty_with_columns():
+    outliers = cleaning_report(pd.DataFrame({"x": [1, 2, 3]}), pd.DataFrame({"x": [1, 2, 3]}), "nothing")["outliers"]
+    assert outliers.empty
+    assert list(outliers.columns) == [
+        "column", "n_low", "n_high", "lower", "upper", "action",
+        "cap_low", "cap_high", "min_before", "max_before", "min_after", "max_after",
+    ]

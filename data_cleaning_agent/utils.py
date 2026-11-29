@@ -242,3 +242,47 @@ def check_cleaned_data(raw: pd.DataFrame, cleaned: pd.DataFrame, fill_missing: b
                 failures.append(f"Outliers in column '{col}' should be {rule}, but values beyond that remain.")
 
     return failures
+
+
+OUTLIER_REPORT_COLUMNS = [
+    "column", "n_low", "n_high", "lower", "upper", "action",
+    "cap_low", "cap_high", "min_before", "max_before", "min_after", "max_after",
+]
+
+
+def cleaning_report(raw: pd.DataFrame, cleaned: pd.DataFrame, outlier_action: str) -> dict:
+    """
+    What the cleaning changed: row counts, a table of columns (kept, dropped, or
+    added, with blanks and types before and after), and a table of outliers.
+    """
+    columns = []
+    for col in list(raw.columns) + [c for c in cleaned.columns if c not in raw.columns]:
+        in_raw, in_cleaned = col in raw.columns, col in cleaned.columns
+        columns.append({
+            "column": col,
+            "status": "kept" if in_raw and in_cleaned else ("dropped" if in_raw else "added"),
+            "blanks_before": int(raw[col].isna().sum()) if in_raw else None,
+            "blanks_after": int(cleaned[col].isna().sum()) if in_cleaned else None,
+            "type_before": str(raw[col].dtype) if in_raw else None,
+            "type_after": str(cleaned[col].dtype) if in_cleaned else None,
+        })
+
+    winsorized = outlier_action == "winsorize"
+    outliers = []
+    for col, b in outlier_bounds(raw).items():
+        after = pd.to_numeric(cleaned[col], errors="coerce") if col in cleaned.columns else pd.Series(dtype=float)
+        outliers.append({
+            "column": col, "n_low": b["n_low"], "n_high": b["n_high"],
+            "lower": b["lower"], "upper": b["upper"], "action": outlier_action,
+            "cap_low": b["cap_low"] if winsorized else None,
+            "cap_high": b["cap_high"] if winsorized else None,
+            "min_before": raw[col].min(), "max_before": raw[col].max(),
+            "min_after": after.min(), "max_after": after.max(),
+        })
+
+    return {
+        "rows_before": len(raw),
+        "rows_after": len(cleaned),
+        "columns": pd.DataFrame(columns),
+        "outliers": pd.DataFrame(outliers, columns=OUTLIER_REPORT_COLUMNS),
+    }
