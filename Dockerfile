@@ -15,6 +15,8 @@ RUN useradd --create-home appuser && chown -R appuser /app
 USER appuser
 
 ENV STREAMLIT_BROWSER_GATHER_USAGE_STATS=false
+# No recent-file copies in a container: on a shared host every visitor would see them.
+ENV RECENT_FILES_DIR=""
 EXPOSE 8501
 
 # The OpenAI key is passed in at run time (docker run --env-file .env), never baked in.
