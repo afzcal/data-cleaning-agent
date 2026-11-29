@@ -4,7 +4,7 @@ An AI-powered data cleaning agent built with LangChain and LangGraph. An LLM wri
 
 This version extends the bootcamp starter. By default it leaves blanks and outliers alone (many models handle them well, and an invented value is worse than an honest blank), makes filling and outlier treatment opt-in settings, checks the generated code's output with plain pandas, and shows what changed.
 
-![Issues found in the raw data, and the settings](docs/app_issues_found.png)
+![Known fields with their range, the issues found in the raw data, and the settings](docs/app_issues_found.png)
 
 ## What's new
 
@@ -12,19 +12,21 @@ This version extends the bootcamp starter. By default it leaves blanks and outli
 
 - **Blanks: leave them, or fill them (Fill missing values checkbox).** Unchecked by default. When checked, numeric columns get the mean (rounded in whole-number columns) and text columns the most common value, or "Unknown" when the top value is tied. A `<column>_missing` True/False column records which values were filled.
 - **Outliers: nothing, set as NA, or winsorize (setting).** Outliers are values beyond 1.5 × IQR. Winsorizing caps at the 95th percentile only if a column has high outliers, at the 5th only if it has low ones, and changes nothing else.
+- **Known ranges for known fields (picker after upload).** A column whose name is a known field gets a valid range by default: `age` gets All ages (0 to 100), and you can pick Adult ages (18 to 100) or No range instead. Values outside the range become blank, because an age of 150 is impossible rather than unusual, and that column skips the Outliers setting. The ranges are one dictionary (`KNOWN_RANGES` and `KNOWN_FIELDS` in `data_cleaning_agent/utils.py`), so adding a field is one line.
 - **Whole-number columns stay whole.** `age` or `salary` come out as integers, with blanks allowed, instead of 33.0632.
 - **Mostly-blank rows are removed** (more than half their fields blank), on top of the starter's rules: drop columns over 40% blank, and remove duplicate rows.
-- **Checks in the retry loop.** A new `validate_cleaned_data` step checks the output in plain pandas: no mostly-blank rows left, whole numbers stay whole, blanks are handled as the setting says, and outliers are handled as the setting says (only values beyond a cap may move). A broken rule goes back to the LLM like a code error, up to 3 retries.
+- **Checks in the retry loop.** A new `validate_cleaned_data` step checks the output in plain pandas: no mostly-blank rows left, whole numbers stay whole, blanks are handled as the setting says, existing values stay as they are (filling adds one fill value per column), outliers are handled as the setting says (only values beyond a cap may move), and no value is outside a known range. A broken rule goes back to the LLM like a code error, up to 3 retries.
 - **Code that won't load is retried too.** A syntax error in the generated code used to crash the app.
 
 **Interface**
 
-- **Issues found:** after upload, plain sentences per problem (blanks per column, duplicates, mostly-blank rows, outliers), before you choose the settings.
+- **Known fields:** after upload, a range picker for each column whose name has a known range.
+- **Issues found:** plain sentences per problem (blanks per column, duplicates, mostly-blank rows, values outside a known range, outliers), before you choose the settings.
 - **Settings in the sidebar,** plus custom instructions for the agent. The settings win if they conflict.
-- **Four tabs of results.** Overview: rows, columns, blank cells, duplicates, and outliers, before and after, plus a chart of blanks per column. Cleaned data: the table and a download. Report: the checks, a table of what happened to each column, the outliers with their caps, and before/after box plots. Code: the function the LLM wrote, and how many retries it took.
+- **Four tabs of results.** Overview: rows, columns, blank cells, duplicates, and outliers, before and after, plus a chart of blanks per column. Cleaned data: the table and a download. Report: the checks, a table of what happened to each column, the known ranges, the outliers with their caps, and before/after box plots. Code: the function the LLM wrote, and how many retries it took.
 - **Results stay put** when you download or change a setting, and clear when you upload another file. Unreadable files and a missing API key show a plain message.
 
-![Report tab: outliers table, the 5% note, and before/after box plots](docs/app_report_outliers.png)
+![Report tab: known ranges, outliers table, the 5% note, and before/after box plots](docs/app_report_outliers.png)
 
 ## How it works
 
@@ -35,7 +37,7 @@ create code → execute → validate → end   (when the checks pass, or after 3
                  └── fix ←──┘
 ```
 
-1. **Create:** the LLM gets a summary of the data (column types and missing percentages) and a numbered list of cleaning steps, built from the two settings. The outlier bounds and caps are computed in Python and written into those steps, so the LLM only has to apply them. It writes a `data_cleaner()` function.
+1. **Create:** the LLM gets a summary of the data (column types and missing percentages) and a numbered list of cleaning steps, built from the settings and the known ranges. The range limits and the outlier bounds and caps are computed in Python and written into those steps, so the LLM only has to apply them. It writes a `data_cleaner()` function.
 2. **Execute:** the function runs on the data.
 3. **Validate:** plain pandas checks compare the output with the input and the settings.
 4. **Fix:** on an error or a failed check, the LLM gets its code and the message, and tries again (up to 3 times).
@@ -61,7 +63,7 @@ If you have several Pythons, pick one first: `poetry env use python3.11`.
 poetry run streamlit run app.py
 ```
 
-Open http://localhost:8501, upload a CSV, choose the settings in the sidebar, and click **Clean data**. Two test files are in `data/`: `sample_data.csv` (blanks, a duplicate, and a mostly-blank row) and `missing_and_outliers.csv` (blanks and outliers on both sides).
+Open http://localhost:8501, upload a CSV, check the range picked for each known field, choose the settings in the sidebar, and click **Clean data**. Two test files are in `data/`: `sample_data.csv` (blanks, a duplicate, and a mostly-blank row) and `missing_and_outliers.csv` (blanks and outliers on both sides).
 
 ### Python API
 
@@ -75,6 +77,7 @@ agent.invoke_agent(
     data_raw=pd.read_csv("data/missing_and_outliers.csv"),
     fill_missing=False,              # True: fill blanks and add <column>_missing flags
     outlier_action="winsorize",      # "nothing" (default), "set_na", or "winsorize"
+    known_ranges={"age": (0, 100)},  # optional: values outside become blank; age skips outlier_action
     user_instructions=None,          # optional extra instructions
 )
 
