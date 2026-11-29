@@ -9,11 +9,13 @@ from dotenv import load_dotenv
 from langchain_openai import ChatOpenAI
 
 from data_cleaning_agent import LightweightDataCleaningAgent
-from data_cleaning_agent.utils import quality_issues, quality_metrics
+from data_cleaning_agent.utils import KNOWN_RANGES, known_field_ranges, quality_issues, quality_metrics
 
 load_dotenv()
 
 OUTLIER_OPTIONS = {"Nothing": "nothing", "Set as NA": "set_na", "Winsorize at 95%": "winsorize"}
+RANGE_OPTIONS = {f"{name} ({low:g} to {high:g})": (low, high) for name, (low, high) in KNOWN_RANGES.items()}
+NO_RANGE = "No range"
 METRIC_LABELS = {
     "rows": "Rows", "columns": "Columns", "blank_cells": "Blank cells",
     "duplicate_rows": "Duplicate rows", "outliers": "Outliers (1.5 × IQR)",
@@ -23,6 +25,7 @@ CHECK_RULES = [
     "Whole-number columns hold only whole numbers",
     "Blanks handled as set: kept, or filled with <column>_missing flags",
     "Outliers handled as set",
+    "No values outside the known ranges",
 ]
 # Before / after colors: series 2 and 1 of the Berkeley palette; they pass the
 # colorblind and contrast checks on light and dark backgrounds.
@@ -114,8 +117,22 @@ if df_raw.empty:
 # Raw data and the issues found in it
 st.subheader("Raw data")
 st.dataframe(df_raw.head(), hide_index=True)
+
+# Known fields: columns whose name has a known valid range, with that range picked by default
+known_ranges = {}
+defaults = known_field_ranges(df_raw)
+if defaults:
+    st.markdown("**Known fields**")
+    st.caption("Values outside a column's range are set blank, and the column skips the Outliers setting.")
+    for column_ui, (col, default) in zip(st.columns(4), defaults.items()):
+        options = list(RANGE_OPTIONS) + [NO_RANGE]
+        default_label = next(label for label in RANGE_OPTIONS if label.startswith(f"{default} ("))
+        picked = column_ui.selectbox(col, options, index=options.index(default_label), key=f"range_{col}")
+        if picked != NO_RANGE:
+            known_ranges[col] = RANGE_OPTIONS[picked]
+
 st.markdown("**Issues found**")
-issues = quality_issues(df_raw)
+issues = quality_issues(df_raw, known_ranges)
 st.markdown("\n".join(f"- {issue}" for issue in issues) if issues else "No issues found.")
 
 # Run the agent only when "Clean data" is clicked; keep the result between clicks
@@ -131,6 +148,7 @@ if clean_clicked:
                 user_instructions=user_instructions.strip() or None,
                 fill_missing=fill_missing,
                 outlier_action=OUTLIER_OPTIONS[outlier_label],
+                known_ranges=known_ranges,
             )
             st.session_state.agent = agent
         except Exception as e:
@@ -153,9 +171,12 @@ else:
     st.success("Done!")
 
 settings_used = {value: label for label, value in OUTLIER_OPTIONS.items()}
+ranges_used = ", ".join(
+    f"{col} {low:g} to {high:g}" for col, (low, high) in agent.response["known_ranges"].items()
+) or "none"
 st.caption(
-    f"Results for: fill missing values {'on' if agent.response['fill_missing'] else 'off'}, "
-    f"outliers {settings_used[agent.response['outlier_action']]}."
+    f"Results for: Fill missing values {'checked' if agent.response['fill_missing'] else 'unchecked'} · "
+    f"Outliers: {settings_used[agent.response['outlier_action']]} · Known ranges: {ranges_used}"
 )
 
 overview_tab, data_tab, report_tab, code_tab = st.tabs(["Overview", "Cleaned data", "Report", "Code"])
@@ -206,6 +227,10 @@ with report_tab:
 
     st.markdown(f"**Columns** (rows: {report['rows_before']} → {report['rows_after']})")
     st.dataframe(report["columns"], hide_index=True)
+
+    if not report["ranges"].empty:
+        st.markdown("**Known ranges**")
+        st.dataframe(report["ranges"], hide_index=True)
 
     st.markdown("**Outliers**")
     if report["outliers"].empty:

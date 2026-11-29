@@ -155,6 +155,32 @@ def fix_agent_code(state, code_snippet_key, error_key, llm, prompt_template, fun
     }
 
 
+# Valid ranges for known fields. A numeric column whose name is a known field (any case)
+# gets that field's range by default, and the app lets you pick another range or none.
+# Values outside a column's range are set blank, and that column skips the outlier setting.
+KNOWN_RANGES = {"All ages": (0, 100), "Adult ages": (18, 100)}
+KNOWN_FIELDS = {"age": "All ages"}
+
+
+def known_field_ranges(df: pd.DataFrame) -> dict:
+    """The default range name for each numeric column whose name is a known field."""
+    return {
+        col: KNOWN_FIELDS[str(col).strip().lower()]
+        for col in df.select_dtypes("number").columns
+        if str(col).strip().lower() in KNOWN_FIELDS
+    }
+
+
+def values_outside_ranges(df: pd.DataFrame, known_ranges: dict) -> dict:
+    """The values outside each column's range, for the columns in df."""
+    outside = {}
+    for col, (low, high) in (known_ranges or {}).items():
+        if col in df.columns:
+            values = pd.to_numeric(df[col], errors="coerce").dropna()
+            outside[col] = values[(values < low) | (values > high)]
+    return outside
+
+
 def whole_number_columns(df: pd.DataFrame) -> list:
     """Numeric (not True/False) columns whose non-blank values are all whole numbers."""
     columns = []
@@ -165,9 +191,10 @@ def whole_number_columns(df: pd.DataFrame) -> list:
     return columns
 
 
-def outlier_bounds(df: pd.DataFrame) -> dict:
+def outlier_bounds(df: pd.DataFrame, skip=()) -> dict:
     """
-    IQR bounds and winsorizing caps for each numeric column that has outliers.
+    IQR bounds and winsorizing caps for each numeric column that has outliers,
+    leaving out the columns in `skip` (those with a known range).
 
     Outliers are values beyond 1.5 x IQR. A side is capped (at the 5th or 95th
     percentile) only if it has outliers. In whole-number columns the caps round
@@ -177,7 +204,7 @@ def outlier_bounds(df: pd.DataFrame) -> dict:
     bounds = {}
     for col in df.select_dtypes("number").columns:
         values = df[col].dropna()
-        if values.empty:
+        if values.empty or col in skip:
             continue
         q1, q3 = values.quantile(0.25), values.quantile(0.75)
         if q3 == q1:
@@ -202,12 +229,19 @@ def outlier_bounds(df: pd.DataFrame) -> dict:
     return bounds
 
 
-def check_cleaned_data(raw: pd.DataFrame, cleaned: pd.DataFrame, fill_missing: bool, outlier_action: str) -> list:
+def check_cleaned_data(raw: pd.DataFrame, cleaned: pd.DataFrame, fill_missing: bool, outlier_action: str,
+                       known_ranges: dict = None) -> list:
     """
     Check the cleaned data against the cleaning rules. Returns a list of failures,
     each a plain sentence for the LLM that fixes the code; empty means all passed.
     """
     failures = []
+    known_ranges = known_ranges or {}
+
+    for col, outside in values_outside_ranges(cleaned, known_ranges).items():
+        if len(outside):
+            low, high = known_ranges[col]
+            failures.append(f"Column '{col}' still has values outside {low:g} to {high:g}; set them to NA (np.nan).")
 
     mostly_blank = int((cleaned.isna().sum(axis=1) > cleaned.shape[1] / 2).sum())
     if mostly_blank:
@@ -254,7 +288,7 @@ def check_cleaned_data(raw: pd.DataFrame, cleaned: pd.DataFrame, fill_missing: b
 
     if not fill_missing:
         # With filling off, every number left must come from the input, apart from winsorizing caps.
-        bounds = outlier_bounds(raw)
+        bounds = outlier_bounds(raw, skip=known_ranges)
         for col in raw.select_dtypes("number").columns:
             if col not in cleaned.columns:
                 continue
@@ -271,7 +305,7 @@ def check_cleaned_data(raw: pd.DataFrame, cleaned: pd.DataFrame, fill_missing: b
                 )
 
     if outlier_action in ("set_na", "winsorize"):
-        for col, b in outlier_bounds(raw).items():
+        for col, b in outlier_bounds(raw, skip=known_ranges).items():
             if col not in cleaned.columns:
                 continue
             values = pd.to_numeric(cleaned[col], errors="coerce")
@@ -306,10 +340,14 @@ OUTLIER_REPORT_COLUMNS = [
 ]
 
 
-def cleaning_report(raw: pd.DataFrame, cleaned: pd.DataFrame, outlier_action: str) -> dict:
+RANGE_REPORT_COLUMNS = ["column", "low", "high", "outside_before", "outside_after", "values_outside"]
+
+
+def cleaning_report(raw: pd.DataFrame, cleaned: pd.DataFrame, outlier_action: str, known_ranges: dict = None) -> dict:
     """
     What the cleaning changed: row counts, a table of columns (kept, dropped, or
-    added, with blanks and types before and after), and a table of outliers.
+    added, with blanks and types before and after), a table of known ranges, and
+    a table of outliers.
     """
     columns = []
     for col in list(raw.columns) + [c for c in cleaned.columns if c not in raw.columns]:
@@ -325,7 +363,7 @@ def cleaning_report(raw: pd.DataFrame, cleaned: pd.DataFrame, outlier_action: st
 
     winsorized = outlier_action == "winsorize"
     outliers = []
-    for col, b in outlier_bounds(raw).items():
+    for col, b in outlier_bounds(raw, skip=known_ranges or {}).items():
         after = pd.to_numeric(cleaned[col], errors="coerce") if col in cleaned.columns else pd.Series(dtype=float)
         outliers.append({
             "column": col, "n_low": b["n_low"], "n_high": b["n_high"],
@@ -336,10 +374,22 @@ def cleaning_report(raw: pd.DataFrame, cleaned: pd.DataFrame, outlier_action: st
             "min_after": after.min(), "max_after": after.max(),
         })
 
+    outside_after = values_outside_ranges(cleaned, known_ranges)
+    ranges = [
+        {
+            "column": col, "low": known_ranges[col][0], "high": known_ranges[col][1],
+            "outside_before": len(outside),
+            "outside_after": len(outside_after[col]) if col in outside_after else None,
+            "values_outside": ", ".join(f"{v:g}" for v in outside),
+        }
+        for col, outside in values_outside_ranges(raw, known_ranges).items()
+    ]
+
     return {
         "rows_before": len(raw),
         "rows_after": len(cleaned),
         "columns": pd.DataFrame(columns),
+        "ranges": pd.DataFrame(ranges, columns=RANGE_REPORT_COLUMNS),
         "outliers": pd.DataFrame(outliers, columns=OUTLIER_REPORT_COLUMNS),
     }
 
@@ -355,7 +405,7 @@ def quality_metrics(df: pd.DataFrame) -> dict:
     }
 
 
-def quality_issues(df: pd.DataFrame) -> list:
+def quality_issues(df: pd.DataFrame, known_ranges: dict = None) -> list:
     """Data quality problems in plain sentences, shown before cleaning."""
     issues = []
     rows = len(df)
@@ -375,7 +425,16 @@ def quality_issues(df: pd.DataFrame) -> list:
             else f"{mostly_blank} rows with more than half their fields blank"
         )
 
-    for col, b in outlier_bounds(df).items():
+    for col, outside in values_outside_ranges(df, known_ranges).items():
+        if len(outside):
+            low, high = known_ranges[col]
+            values = ", ".join(f"{v:g}" for v in outside)
+            issues.append(
+                f"{col}: {len(outside)} value{'s' if len(outside) > 1 else ''} outside {low:g} to {high:g} "
+                f"({values}), to be set blank"
+            )
+
+    for col, b in outlier_bounds(df, skip=known_ranges or {}).items():
         lower, upper = f"{round(b['lower'], 2):g}", f"{round(b['upper'], 2):g}"
         if b["n_low"] and b["n_high"]:
             issues.append(f"{col}: {b['n_low']} low and {b['n_high']} high outliers (outside {lower} to {upper})")

@@ -26,11 +26,12 @@ LOG_PATH = os.path.join(os.getcwd(), "logs/")
 OUTLIER_ACTIONS = ("nothing", "set_na", "winsorize")
 
 
-def build_cleaning_steps(fill_missing: bool, outlier_action: str, bounds: dict = None) -> str:
+def build_cleaning_steps(fill_missing: bool, outlier_action: str, bounds: dict = None, known_ranges: dict = None) -> str:
     """
-    The numbered cleaning steps for the prompt, worded for the two settings. `bounds` is
+    The numbered cleaning steps for the prompt, worded for the settings. `bounds` is
     utils.outlier_bounds() of the input: the outlier bounds and winsorizing caps are
     computed in Python and handed to the LLM, which only has to apply them.
+    `known_ranges` maps columns to their valid (low, high) range.
     """
     bounds = bounds or {}
     if outlier_action == "nothing":
@@ -64,6 +65,10 @@ def build_cleaning_steps(fill_missing: bool, outlier_action: str, bounds: dict =
         "Remove columns with more than 40% missing values.",
         "Remove rows where more than half of the remaining fields are blank.",
         "Remove duplicate rows.",
+        *([
+            "Set values outside these valid ranges to NA (np.nan), and change nothing else in these columns: "
+            + ", ".join(f"{col}: below {low:g} or above {high:g}" for col, (low, high) in known_ranges.items()) + "."
+        ] if known_ranges else []),
         outliers,
         missing,
         "Whole-number columns from step 1 must hold only whole numbers: round any value you set in them.",
@@ -127,7 +132,7 @@ class LightweightDataCleaningAgent:
             checkpointer=checkpointer
         )
     
-    def invoke_agent(self, data_raw: pd.DataFrame, user_instructions: str=None, max_retries:int=3, retry_count:int=0, fill_missing: bool=False, outlier_action: str="nothing", **kwargs):
+    def invoke_agent(self, data_raw: pd.DataFrame, user_instructions: str=None, max_retries:int=3, retry_count:int=0, fill_missing: bool=False, outlier_action: str="nothing", known_ranges: dict=None, **kwargs):
         """
         Generate and execute data cleaning code on the provided DataFrame.
         
@@ -147,6 +152,9 @@ class LightweightDataCleaningAgent:
             Fill missing values (with flag columns) instead of leaving them blank.
         outlier_action : str, default="nothing"
             What to do with outliers: "nothing", "set_na", or "winsorize".
+        known_ranges : dict, optional
+            Valid (low, high) range per column, e.g. {"age": (0, 100)}. Values outside
+            are set to NA, and these columns skip the outlier setting.
         **kwargs
             Additional arguments passed to the underlying graph invoke method.
         
@@ -161,6 +169,7 @@ class LightweightDataCleaningAgent:
             "user_instructions": user_instructions,
             "fill_missing": fill_missing,
             "outlier_action": outlier_action,
+            "known_ranges": {col: r for col, r in (known_ranges or {}).items() if col in data_raw.columns},
             "data_raw": data_raw.to_dict(),
             "max_retries": max_retries,
             "retry_count": retry_count,
@@ -189,7 +198,10 @@ class LightweightDataCleaningAgent:
         Retrieves what the cleaning changed: row counts, columns, and outliers.
         """
         if self.response:
-            return cleaning_report(self.get_data_raw(), self.get_data_cleaned(), self.response.get("outlier_action"))
+            return cleaning_report(
+                self.get_data_raw(), self.get_data_cleaned(),
+                self.response.get("outlier_action"), self.response.get("known_ranges"),
+            )
 
     def get_data_cleaner_error(self):
         """
@@ -262,6 +274,7 @@ def make_lightweight_data_cleaning_agent(
         retry_count: int
         fill_missing: bool
         outlier_action: str
+        known_ranges: dict
 
     
     def create_data_cleaner_code(state: GraphState):
@@ -309,7 +322,10 @@ def make_lightweight_data_cleaning_agent(
             "all_datasets_summary": dataset_summary,
             "function_name": function_name,
             "cleaning_steps": build_cleaning_steps(
-                state.get("fill_missing", False), state.get("outlier_action", "nothing"), outlier_bounds(df)
+                state.get("fill_missing", False),
+                state.get("outlier_action", "nothing"),
+                outlier_bounds(df, skip=state.get("known_ranges") or {}),
+                state.get("known_ranges"),
             ),
         })
         
@@ -379,6 +395,7 @@ def make_lightweight_data_cleaning_agent(
             pd.DataFrame.from_dict(state["data_cleaned"]),
             state.get("fill_missing", False),
             state.get("outlier_action", "nothing"),
+            state.get("known_ranges"),
         )
         if failures:
             return {"data_cleaner_error": "Checks failed: " + "; ".join(failures)}
