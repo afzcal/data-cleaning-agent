@@ -286,23 +286,24 @@ def check_cleaned_data(raw: pd.DataFrame, cleaned: pd.DataFrame, fill_missing: b
                     "(blank outliers are not outliers, and casting to an integer type must keep blanks)."
                 )
 
-    if not fill_missing:
-        # With filling off, every number left must come from the input, apart from winsorizing caps.
-        bounds = outlier_bounds(raw, skip=known_ranges)
-        for col in raw.select_dtypes("number").columns:
-            if col not in cleaned.columns:
-                continue
-            after = pd.to_numeric(cleaned[col], errors="coerce").dropna().astype("float64")
-            if outlier_action == "winsorize" and col in bounds:
-                caps = [c for c in (bounds[col]["cap_low"], bounds[col]["cap_high"]) if c is not None]
-                after = after[[not any(math.isclose(v, c) for c in caps) for v in after]]
-            before = pd.to_numeric(raw[col], errors="coerce").dropna().astype("float64")
-            new_values = Counter(after.round(9)) - Counter(before.round(9))
-            if new_values:
-                failures.append(
-                    f"Column '{col}' has values that weren't in the data ({', '.join(f'{v:g}' for v in list(new_values)[:3])}). "
-                    "With filling off, only the outlier setting may change values, and only beyond its caps or bounds."
-                )
+    # Every number left must come from the input, apart from winsorizing caps and,
+    # when blanks are filled, one fill value per column.
+    bounds = outlier_bounds(raw, skip=known_ranges)
+    for col in raw.select_dtypes("number").columns:
+        if col not in cleaned.columns:
+            continue
+        after = pd.to_numeric(cleaned[col], errors="coerce").dropna().astype("float64")
+        if outlier_action == "winsorize" and col in bounds:
+            caps = [c for c in (bounds[col]["cap_low"], bounds[col]["cap_high"]) if c is not None]
+            after = after[[not any(math.isclose(v, c) for c in caps) for v in after]]
+        before = pd.to_numeric(raw[col], errors="coerce").dropna().astype("float64")
+        new_values = Counter(after.round(9)) - Counter(before.round(9))
+        if len(new_values) > (1 if fill_missing else 0):
+            failures.append(
+                f"Column '{col}' has values that weren't in the data ({', '.join(f'{v:g}' for v in list(new_values)[:3])}). "
+                "Leave every existing value as it is: only the outlier step may change values, and only beyond "
+                "its caps or bounds" + (", and blanks get one fill value per column." if fill_missing else ".")
+            )
 
     if outlier_action in ("set_na", "winsorize"):
         for col, b in outlier_bounds(raw, skip=known_ranges).items():

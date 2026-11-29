@@ -252,3 +252,12 @@ def test_check_fill_off_allows_no_new_values_except_caps():
     low_side_moved = raw.assign(age=[23.0] + ages[1:-1] + [float(cap)])
     assert check_cleaned_data(raw, right, False, "winsorize") == []
     assert any("'age'" in f and "weren't in the data" in f for f in check_cleaned_data(raw, low_side_moved, False, "winsorize"))
+
+
+def test_check_fill_on_allows_only_the_fill_value_as_new():
+    raw = pd.DataFrame({"score": [85.5, 91.5, np.nan, 78.0, 90.0]})
+    filled = raw.fillna(86.25)
+    assert check_cleaned_data(raw, filled.assign(score_missing=raw["score"].isna()), True, "nothing") == []
+    rounded = filled.round().assign(score_missing=raw["score"].isna())
+    failures = check_cleaned_data(raw, rounded, True, "nothing")
+    assert any("Column 'score' has values that weren't in the data" in f for f in failures)
