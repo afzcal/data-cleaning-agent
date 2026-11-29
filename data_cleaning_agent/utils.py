@@ -3,6 +3,7 @@
 import re
 import math
 import logging
+from collections import Counter
 import pandas as pd
 from langchain_core.output_parsers import BaseOutputParser
 
@@ -179,17 +180,22 @@ def outlier_bounds(df: pd.DataFrame) -> dict:
         if values.empty:
             continue
         q1, q3 = values.quantile(0.25), values.quantile(0.75)
+        if q3 == q1:
+            # The middle half is one value (a constant, or a mostly-0 label or count):
+            # 1.5 x IQR would flag every other value, so no outliers are called here.
+            continue
         lower, upper = q1 - 1.5 * (q3 - q1), q3 + 1.5 * (q3 - q1)
         n_low, n_high = int((values < lower).sum()), int((values > upper).sum())
         if n_low == 0 and n_high == 0:
             continue
-        cap_low = float(values.quantile(0.05)) if n_low else None
-        cap_high = float(values.quantile(0.95)) if n_high else None
+        # Rounded to 6 decimals so the numbers in the prompt and in the checks match exactly.
+        cap_low = round(float(values.quantile(0.05)), 6) if n_low else None
+        cap_high = round(float(values.quantile(0.95)), 6) if n_high else None
         if col in whole:
             cap_low = math.ceil(cap_low) if cap_low is not None else None
             cap_high = math.floor(cap_high) if cap_high is not None else None
         bounds[col] = {
-            "lower": float(lower), "upper": float(upper),
+            "lower": round(float(lower), 6), "upper": round(float(upper), 6),
             "n_low": n_low, "n_high": n_high,
             "cap_low": cap_low, "cap_high": cap_high,
         }
@@ -206,6 +212,17 @@ def check_cleaned_data(raw: pd.DataFrame, cleaned: pd.DataFrame, fill_missing: b
     mostly_blank = int((cleaned.isna().sum(axis=1) > cleaned.shape[1] / 2).sum())
     if mostly_blank:
         failures.append(f"{mostly_blank} row(s) still have more than half their fields blank; remove those rows.")
+
+    kept = [c for c in raw.columns if c in cleaned.columns]
+    if kept:
+        # Only duplicates and mostly-blank rows may go (counted on the kept columns; overlap makes this generous).
+        allowed = int(raw[kept].duplicated().sum()) + int((raw[kept].isna().sum(axis=1) > len(kept) / 2).sum())
+        removed = len(raw) - len(cleaned)
+        if removed > allowed:
+            failures.append(
+                f"{removed} rows were removed, but only duplicate and mostly-blank rows should be "
+                f"(at most {allowed} here); don't drop rows just because they have a blank."
+            )
 
     for col in whole_number_columns(raw):
         if col in cleaned.columns:
@@ -233,6 +250,24 @@ def check_cleaned_data(raw: pd.DataFrame, cleaned: pd.DataFrame, fill_missing: b
                 failures.append(
                     f"Filling is off, but blanks in column '{col}' were filled; leave blank values as they are "
                     "(blank outliers are not outliers, and casting to an integer type must keep blanks)."
+                )
+
+    if not fill_missing:
+        # With filling off, every number left must come from the input, apart from winsorizing caps.
+        bounds = outlier_bounds(raw)
+        for col in raw.select_dtypes("number").columns:
+            if col not in cleaned.columns:
+                continue
+            after = pd.to_numeric(cleaned[col], errors="coerce").dropna().astype("float64")
+            if outlier_action == "winsorize" and col in bounds:
+                caps = [c for c in (bounds[col]["cap_low"], bounds[col]["cap_high"]) if c is not None]
+                after = after[[not any(math.isclose(v, c) for c in caps) for v in after]]
+            before = pd.to_numeric(raw[col], errors="coerce").dropna().astype("float64")
+            new_values = Counter(after.round(9)) - Counter(before.round(9))
+            if new_values:
+                failures.append(
+                    f"Column '{col}' has values that weren't in the data ({', '.join(f'{v:g}' for v in list(new_values)[:3])}). "
+                    "With filling off, only the outlier setting may change values, and only beyond its caps or bounds."
                 )
 
     if outlier_action in ("set_na", "winsorize"):

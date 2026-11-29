@@ -16,6 +16,7 @@ from .utils import (
     fix_agent_code,
     check_cleaned_data,
     cleaning_report,
+    outlier_bounds,
 )
 
 # Setup
@@ -25,23 +26,27 @@ LOG_PATH = os.path.join(os.getcwd(), "logs/")
 OUTLIER_ACTIONS = ("nothing", "set_na", "winsorize")
 
 
-def build_cleaning_steps(fill_missing: bool, outlier_action: str) -> str:
-    """The numbered cleaning steps for the prompt, worded for the two settings."""
-    if outlier_action == "set_na":
-        outliers = "In each numeric column, set values outside the outlier bounds from step 1 to NA (np.nan)."
-    elif outlier_action == "winsorize":
-        outliers = (
-            "In each numeric column that has outliers (values outside the bounds from step 1): "
-            "if some are above the upper bound, cap values above the 95th percentile at the 95th percentile; "
-            "if some are below the lower bound, cap values below the 5th percentile at the 5th percentile. "
-            "Use the percentiles from step 1. In whole-number columns, round the caps inward: "
-            "the 95th percentile cap down, the 5th percentile cap up. Only values beyond a cap change "
-            "(they become the cap); every other value, including outliers that lie inside the caps, stays as it is. "
-            "Use df[col] = df[col].clip(lower=..., upper=...) with the caps (None for a side without outliers); "
-            "do not select values by the outlier bounds."
-        )
-    else:
+def build_cleaning_steps(fill_missing: bool, outlier_action: str, bounds: dict = None) -> str:
+    """
+    The numbered cleaning steps for the prompt, worded for the two settings. `bounds` is
+    utils.outlier_bounds() of the input: the outlier bounds and winsorizing caps are
+    computed in Python and handed to the LLM, which only has to apply them.
+    """
+    bounds = bounds or {}
+    if outlier_action == "nothing":
         outliers = "Leave outliers unchanged."
+    elif not bounds:
+        outliers = "No column has outliers; leave every value unchanged."
+    elif outlier_action == "set_na":
+        limits = ", ".join(f"{col}: below {b['lower']:g} or above {b['upper']:g}" for col, b in bounds.items())
+        outliers = f"Set these outliers to NA (np.nan) and change nothing else: {limits}."
+    else:
+        caps = ", ".join(f"{col}: lower={b['cap_low']!r}, upper={b['cap_high']!r}" for col, b in bounds.items())
+        outliers = (
+            "Winsorize these columns at their 5th and 95th percentile caps, already computed (None means that side "
+            f"has no outliers): {caps}. For each, use df[col] = df[col].clip(lower=..., upper=...) with exactly these "
+            "values. clip changes only values beyond a cap; every other value stays as it is. Change no other column."
+        )
 
     if fill_missing:
         missing = (
@@ -54,9 +59,8 @@ def build_cleaning_steps(fill_missing: bool, outlier_action: str) -> str:
         missing = "Leave missing values as they are (blank / NaN). Do not fill them and do not add flag columns."
 
     steps = [
-        "Before changing anything, compute from the input data: for each numeric column, Q1, Q3, "
-        "the outlier bounds (Q1 - 1.5 * IQR and Q3 + 1.5 * IQR), and the 5th and 95th percentiles. "
-        "Also find the whole-number columns: numeric columns (not True/False) whose non-blank values are all whole numbers.",
+        "Before changing anything, find the whole-number columns in the input: numeric columns (not True/False) "
+        "whose non-blank values are all whole numbers.",
         "Remove columns with more than 40% missing values.",
         "Remove rows where more than half of the remaining fields are blank.",
         "Remove duplicate rows.",
@@ -64,7 +68,7 @@ def build_cleaning_steps(fill_missing: bool, outlier_action: str) -> str:
         missing,
         "Whole-number columns from step 1 must hold only whole numbers: round any value you set in them.",
         "Start from data_raw.copy() and assign results back (for example df[col] = df[col].fillna(value)); "
-        "never use inplace=True.",
+        "never use inplace=True. Keep column names as they are; rename nothing.",
     ]
     return "\n".join(f"{i}. {step}" for i, step in enumerate(steps, start=1))
 
@@ -304,7 +308,9 @@ def make_lightweight_data_cleaning_agent(
             "user_instructions": state.get("user_instructions") or "Follow the basic cleaning steps.",
             "all_datasets_summary": dataset_summary,
             "function_name": function_name,
-            "cleaning_steps": build_cleaning_steps(state.get("fill_missing", False), state.get("outlier_action", "nothing")),
+            "cleaning_steps": build_cleaning_steps(
+                state.get("fill_missing", False), state.get("outlier_action", "nothing"), outlier_bounds(df)
+            ),
         })
         
         # Simple logging if enabled

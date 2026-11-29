@@ -42,8 +42,8 @@ def test_outlier_bounds_both_sides():
     score = pd.Series([15.0, 80.5, 81.0, 82.5, 83.0, 84.0, 85.5, 86.0, 87.0, 250.0])
     b = outlier_bounds(pd.DataFrame({"score": score}))["score"]
     assert (b["n_low"], b["n_high"]) == (1, 1)
-    assert b["cap_low"] == score.quantile(0.05)
-    assert b["cap_high"] == score.quantile(0.95)
+    assert b["cap_low"] == round(score.quantile(0.05), 6)
+    assert b["cap_high"] == round(score.quantile(0.95), 6)
 
 
 def test_outlier_bounds_skips_clean_constant_blank_and_text():
@@ -71,7 +71,7 @@ def test_check_whole_numbers():
     filled_with_decimal = pd.DataFrame({"age": [28.0, 33.0632, 45.0]})
     failures = check_cleaned_data(raw, filled_with_decimal, False, "nothing")
     assert any("'age'" in f and "whole" in f for f in failures)
-    assert check_cleaned_data(raw, pd.DataFrame({"age": [28.0, 33.0, 45.0]}), False, "nothing") == []
+    assert check_cleaned_data(raw, raw.copy(), False, "nothing") == []
 
 
 def test_check_fill_on_needs_no_blanks_and_flags():
@@ -226,3 +226,29 @@ def test_check_fill_off_keeps_blanks_blank():
     zero_filled = raw.assign(age=[28.0, 0.0, 45.0, 0.0, 30.0])
     assert check_cleaned_data(raw, kept, fill_missing=False, outlier_action="nothing") == []
     assert any("'age'" in f and "blank" in f for f in check_cleaned_data(raw, zero_filled, False, "nothing"))
+
+
+def test_outlier_bounds_skips_columns_whose_middle_half_is_one_value():
+    # A mostly-0 label or count has Q1 == Q3, so 1.5 x IQR would flag every non-zero value.
+    df = pd.DataFrame({
+        "churned": [0] * 97 + [1] * 3,
+        "visits": [0.0] * 90 + [5.0, 7, 9, 12, 15, 20, 30, 40, 60, 90],
+    })
+    assert outlier_bounds(df) == {}
+
+
+def test_check_rejects_rows_removed_beyond_duplicates_and_mostly_blank():
+    raw = pd.DataFrame({"name": list("abcde"), "age": [28.0, np.nan, 45.0, 30.0, 33.0]})
+    assert any("rows were removed" in f for f in check_cleaned_data(raw, raw.dropna(), False, "nothing"))
+    assert any("rows were removed" in f for f in check_cleaned_data(raw, raw.iloc[0:0], False, "nothing"))
+
+
+def test_check_fill_off_allows_no_new_values_except_caps():
+    # No low outliers in age, so 22 must stay 22; only 200 may become the cap.
+    ages = [22.0, 23, 25, 26, 27, 28, 29, 30, 31, 200]
+    raw = pd.DataFrame({"name": list("abcdefghij"), "age": ages})
+    cap = outlier_bounds(raw)["age"]["cap_high"]
+    right = raw.assign(age=ages[:-1] + [float(cap)])
+    low_side_moved = raw.assign(age=[23.0] + ages[1:-1] + [float(cap)])
+    assert check_cleaned_data(raw, right, False, "winsorize") == []
+    assert any("'age'" in f and "weren't in the data" in f for f in check_cleaned_data(raw, low_side_moved, False, "winsorize"))

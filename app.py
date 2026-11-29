@@ -86,7 +86,7 @@ with st.sidebar:
     )
     user_instructions = st.text_area(
         "Custom instructions",
-        placeholder="For example: rename columns to snake_case",
+        placeholder="For example: trim extra spaces in text columns",
         help="Extra instructions for the agent. The settings above win if they conflict.",
     )
     clean_clicked = st.button("Clean data", type="primary", use_container_width=True)
