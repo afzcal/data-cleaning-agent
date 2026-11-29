@@ -67,7 +67,7 @@ def test_check_mostly_blank_rows():
 
 
 def test_check_whole_numbers():
-    raw = pd.DataFrame({"age": [28.0, np.nan, 45.0]})
+    raw = pd.DataFrame({"age": [28.0, 30.0, 45.0]})
     filled_with_decimal = pd.DataFrame({"age": [28.0, 33.0632, 45.0]})
     failures = check_cleaned_data(raw, filled_with_decimal, False, "nothing")
     assert any("'age'" in f and "whole" in f for f in failures)
@@ -205,3 +205,24 @@ def test_quality_issues_none_on_clean_data():
 def test_quality_issues_outliers_on_both_sides():
     df = pd.DataFrame({"score": [15.0, 80.5, 81.0, 82.5, 83.0, 84.0, 85.5, 86.0, 87.0, 250.0]})
     assert quality_issues(df) == ["score: 1 low and 1 high outliers (outside 74.62 to 92.62)"]
+
+
+def test_check_winsorize_only_moves_values_beyond_the_cap():
+    # Two high outliers (150, 200); the 95th percentile cap falls between them,
+    # so only 200 may change. Raising 150 to the cap is a failure.
+    ages = [22.0, 23, 24, 24, 25, 26, 27, 27, 28, 28, 29, 29, 30, 31, 33, 35, 150, 200]
+    raw = pd.DataFrame({"name": [str(i) for i in range(len(ages))], "age": ages})
+    cap = outlier_bounds(raw)["age"]["cap_high"]
+    assert 150 < cap < 200
+    right = raw.assign(age=ages[:-1] + [float(cap)])
+    wrong = raw.assign(age=ages[:-2] + [float(cap), float(cap)])
+    assert check_cleaned_data(raw, right, False, "winsorize") == []
+    assert any("'age'" in f for f in check_cleaned_data(raw, wrong, False, "winsorize"))
+
+
+def test_check_fill_off_keeps_blanks_blank():
+    raw = pd.DataFrame({"name": list("abcde"), "age": [28.0, np.nan, 45.0, np.nan, 30.0]})
+    kept = raw.copy()
+    zero_filled = raw.assign(age=[28.0, 0.0, 45.0, 0.0, 30.0])
+    assert check_cleaned_data(raw, kept, fill_missing=False, outlier_action="nothing") == []
+    assert any("'age'" in f and "blank" in f for f in check_cleaned_data(raw, zero_filled, False, "nothing"))

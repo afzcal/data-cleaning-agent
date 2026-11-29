@@ -223,8 +223,17 @@ def check_cleaned_data(raw: pd.DataFrame, cleaned: pd.DataFrame, fill_missing: b
             # More blanks than removed rows means at least one blank survived and was filled.
             if col in cleaned.columns and raw[col].isna().sum() > rows_removed and f"{col}_missing" not in cleaned.columns:
                 failures.append(f"Column '{col}' had blanks that were filled, but there is no '{col}_missing' flag column.")
-    elif added_flags:
-        failures.append(f"Filling is off, so there should be no flag columns, but found: {', '.join(added_flags)}.")
+    else:
+        if added_flags:
+            failures.append(f"Filling is off, so there should be no flag columns, but found: {', '.join(added_flags)}.")
+        rows_removed = len(raw) - len(cleaned)
+        for col in raw.columns:
+            # Removing rows can drop at most one blank per row; any other missing blank was filled.
+            if col in cleaned.columns and cleaned[col].isna().sum() < raw[col].isna().sum() - rows_removed:
+                failures.append(
+                    f"Filling is off, but blanks in column '{col}' were filled; leave blank values as they are "
+                    "(blank outliers are not outliers, and casting to an integer type must keep blanks)."
+                )
 
     if outlier_action in ("set_na", "winsorize"):
         for col, b in outlier_bounds(raw).items():
@@ -239,6 +248,19 @@ def check_cleaned_data(raw: pd.DataFrame, cleaned: pd.DataFrame, fill_missing: b
                 rule = f"capped (low cap: {low}, high cap: {high})"
             if (low is not None and (values < low).any()) or (high is not None and (values > high).any()):
                 failures.append(f"Outliers in column '{col}' should be {rule}, but values beyond that remain.")
+            if outlier_action == "winsorize":
+                # Only values beyond a cap may become the cap; more values at a cap than
+                # raw values at or beyond it means something inside the caps was moved.
+                raw_values = pd.to_numeric(raw[col], errors="coerce")
+                moved_up = high is not None and (values == high).sum() > (raw_values >= high).sum()
+                moved_down = low is not None and (values == low).sum() > (raw_values <= low).sum()
+                if moved_up or moved_down:
+                    failures.append(
+                        f"Winsorizing in column '{col}' should change only values beyond the caps "
+                        f"(low cap: {low}, high cap: {high}); every other value, including outliers "
+                        "inside the caps, must stay as it is. Use df[col].clip(lower=low cap, upper=high cap) "
+                        "instead of selecting values by the outlier bounds."
+                    )
 
     return failures
 

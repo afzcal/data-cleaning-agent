@@ -35,7 +35,10 @@ def build_cleaning_steps(fill_missing: bool, outlier_action: str) -> str:
             "if some are above the upper bound, cap values above the 95th percentile at the 95th percentile; "
             "if some are below the lower bound, cap values below the 5th percentile at the 5th percentile. "
             "Use the percentiles from step 1. In whole-number columns, round the caps inward: "
-            "the 95th percentile cap down, the 5th percentile cap up."
+            "the 95th percentile cap down, the 5th percentile cap up. Only values beyond a cap change "
+            "(they become the cap); every other value, including outliers that lie inside the caps, stays as it is. "
+            "Use df[col] = df[col].clip(lower=..., upper=...) with the caps (None for a side without outliers); "
+            "do not select values by the outlier bounds."
         )
     else:
         outliers = "Leave outliers unchanged."

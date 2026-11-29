@@ -27,6 +27,8 @@ def test_steps_outlier_actions():
     winsorize = build_cleaning_steps(False, "winsorize")
     assert "95th percentile" in winsorize
     assert "5th percentile" in winsorize
+    assert "every other value" in winsorize
+    assert ".clip(" in winsorize
 
 
 def test_steps_always_forbid_inplace_and_round_whole_numbers():
