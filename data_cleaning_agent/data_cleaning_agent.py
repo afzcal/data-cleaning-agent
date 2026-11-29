@@ -20,6 +20,48 @@ from .utils import (
 logger = logging.getLogger(__name__)
 AGENT_NAME = "lightweight_data_cleaning_agent"
 LOG_PATH = os.path.join(os.getcwd(), "logs/")
+OUTLIER_ACTIONS = ("nothing", "set_na", "winsorize")
+
+
+def build_cleaning_steps(fill_missing: bool, outlier_action: str) -> str:
+    """The numbered cleaning steps for the prompt, worded for the two settings."""
+    if outlier_action == "set_na":
+        outliers = "In each numeric column, set values outside the outlier bounds from step 1 to NA (np.nan)."
+    elif outlier_action == "winsorize":
+        outliers = (
+            "In each numeric column that has outliers (values outside the bounds from step 1): "
+            "if some are above the upper bound, cap values above the 95th percentile at the 95th percentile; "
+            "if some are below the lower bound, cap values below the 5th percentile at the 5th percentile. "
+            "Use the percentiles from step 1. In whole-number columns, round the caps inward: "
+            "the 95th percentile cap down, the 5th percentile cap up."
+        )
+    else:
+        outliers = "Leave outliers unchanged."
+
+    if fill_missing:
+        missing = (
+            "For each column that still has missing values, first add a True/False column named "
+            "<column>_missing that marks them. Then fill numeric columns with the column mean "
+            "(rounded to a whole number in whole-number columns), and text columns with the most "
+            "common value, or with \"Unknown\" if two or more values tie for most common."
+        )
+    else:
+        missing = "Leave missing values as they are (blank / NaN). Do not fill them and do not add flag columns."
+
+    steps = [
+        "Before changing anything, compute from the input data: for each numeric column, Q1, Q3, "
+        "the outlier bounds (Q1 - 1.5 * IQR and Q3 + 1.5 * IQR), and the 5th and 95th percentiles. "
+        "Also find the whole-number columns: numeric columns (not True/False) whose non-blank values are all whole numbers.",
+        "Remove columns with more than 40% missing values.",
+        "Remove rows where more than half of the remaining fields are blank.",
+        "Remove duplicate rows.",
+        outliers,
+        missing,
+        "Whole-number columns from step 1 must hold only whole numbers: round any value you set in them.",
+        "Start from data_raw.copy() and assign results back (for example df[col] = df[col].fillna(value)); "
+        "never use inplace=True.",
+    ]
+    return "\n".join(f"{i}. {step}" for i, step in enumerate(steps, start=1))
 
 
 class LightweightDataCleaningAgent:
@@ -76,7 +118,7 @@ class LightweightDataCleaningAgent:
             checkpointer=checkpointer
         )
     
-    def invoke_agent(self, data_raw: pd.DataFrame, user_instructions: str=None, max_retries:int=3, retry_count:int=0, **kwargs):
+    def invoke_agent(self, data_raw: pd.DataFrame, user_instructions: str=None, max_retries:int=3, retry_count:int=0, fill_missing: bool=False, outlier_action: str="nothing", **kwargs):
         """
         Generate and execute data cleaning code on the provided DataFrame.
         
@@ -92,6 +134,10 @@ class LightweightDataCleaningAgent:
             Maximum number of retry attempts if generated code fails.
         retry_count : int, default=0
             Starting retry count (typically left at 0).
+        fill_missing : bool, default=False
+            Fill missing values (with flag columns) instead of leaving them blank.
+        outlier_action : str, default="nothing"
+            What to do with outliers: "nothing", "set_na", or "winsorize".
         **kwargs
             Additional arguments passed to the underlying graph invoke method.
         
@@ -100,8 +146,12 @@ class LightweightDataCleaningAgent:
         None
             Results are stored in self.response and accessed via getter methods.
         """
+        if outlier_action not in OUTLIER_ACTIONS:
+            raise ValueError(f"outlier_action must be one of {OUTLIER_ACTIONS}, got {outlier_action!r}")
         response = self._compiled_graph.invoke({
             "user_instructions": user_instructions,
+            "fill_missing": fill_missing,
+            "outlier_action": outlier_action,
             "data_raw": data_raw.to_dict(),
             "max_retries": max_retries,
             "retry_count": retry_count,
@@ -185,6 +235,8 @@ def make_lightweight_data_cleaning_agent(
         data_cleaner_error: str
         max_retries: int
         retry_count: int
+        fill_missing: bool
+        outlier_action: str
 
     
     def create_data_cleaner_code(state: GraphState):
@@ -198,15 +250,12 @@ def make_lightweight_data_cleaning_agent(
 
         dataset_summary = get_dataframe_summary(df)
         
-        # TODO: Expand this prompt with more detailed cleaning instructions
         data_cleaning_prompt = PromptTemplate(
             template="""
             You are a Data Cleaning Agent. Create a {function_name}() function to clean the data.
 
-            Basic Cleaning Steps to implement:
-            1. Remove columns with more than 40% missing values
-            2. Impute missing values (mean for numeric, mode for categorical)
-            3. Remove duplicate rows
+            Cleaning steps to implement, in this order:
+            {cleaning_steps}
 
             User Instructions:
             {user_instructions}
@@ -224,7 +273,7 @@ def make_lightweight_data_cleaning_agent(
 
             Important: Ensure fit_transform() outputs are flattened with .ravel() when assigning to DataFrame columns.
             """,
-            input_variables=["user_instructions", "all_datasets_summary", "function_name"]
+            input_variables=["user_instructions", "all_datasets_summary", "function_name", "cleaning_steps"]
         )
 
         data_cleaning_agent = data_cleaning_prompt | model | PythonOutputParser()
@@ -232,7 +281,8 @@ def make_lightweight_data_cleaning_agent(
         response = data_cleaning_agent.invoke({
             "user_instructions": state.get("user_instructions") or "Follow the basic cleaning steps.",
             "all_datasets_summary": dataset_summary,
-            "function_name": function_name
+            "function_name": function_name,
+            "cleaning_steps": build_cleaning_steps(state.get("fill_missing", False), state.get("outlier_action", "nothing")),
         })
         
         # Simple logging if enabled
