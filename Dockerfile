@@ -1,0 +1,18 @@
+FROM python:3.11-slim
+
+WORKDIR /app
+
+# Install the app's dependencies (not the dev tools) straight into the image's Python.
+RUN pip install --no-cache-dir "poetry>=2.1,<3" \
+    && poetry config virtualenvs.create false
+COPY pyproject.toml poetry.lock ./
+RUN poetry install --only main --no-root --no-interaction
+
+COPY . .
+
+ENV STREAMLIT_BROWSER_GATHER_USAGE_STATS=false
+EXPOSE 8501
+
+# The OpenAI key is passed in at run time (docker run --env-file .env), never baked in.
+# PORT lets a host such as Render pick the port; locally it defaults to 8501.
+CMD ["sh", "-c", "streamlit run app.py --server.address=0.0.0.0 --server.port=${PORT:-8501}"]
