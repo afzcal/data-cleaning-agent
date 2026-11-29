@@ -2,17 +2,71 @@
 
 import os
 
+import altair as alt
 import pandas as pd
 import streamlit as st
 from dotenv import load_dotenv
 from langchain_openai import ChatOpenAI
 
 from data_cleaning_agent import LightweightDataCleaningAgent
-from data_cleaning_agent.utils import quality_issues
+from data_cleaning_agent.utils import quality_issues, quality_metrics
 
 load_dotenv()
 
 OUTLIER_OPTIONS = {"Nothing": "nothing", "Set as NA": "set_na", "Winsorize at 95%": "winsorize"}
+METRIC_LABELS = {
+    "rows": "Rows", "columns": "Columns", "blank_cells": "Blank cells",
+    "duplicate_rows": "Duplicate rows", "outliers": "Outliers (1.5 × IQR)",
+}
+CHECK_RULES = [
+    "No row has more than half its fields blank",
+    "Whole-number columns hold only whole numbers",
+    "Blanks handled as set: kept, or filled with <column>_missing flags",
+    "Outliers handled as set",
+]
+# Before / after colors: series 2 and 1 of the Berkeley palette; they pass the
+# colorblind and contrast checks on light and dark backgrounds.
+WHEN_COLORS = alt.Scale(domain=["Before", "After"], range=["#EB6834", "#2A78D6"])
+
+
+def blanks_dumbbell(columns_table: pd.DataFrame):
+    """Blank cells per kept column, before and after, as dots joined by a line."""
+    kept = columns_table[
+        (columns_table["status"] == "kept")
+        & ((columns_table["blanks_before"] > 0) | (columns_table["blanks_after"] > 0))
+    ]
+    if kept.empty:
+        return None
+    long = kept.melt(id_vars="column", value_vars=["blanks_before", "blanks_after"], var_name="when", value_name="blanks")
+    long["when"] = long["when"].map({"blanks_before": "Before", "blanks_after": "After"})
+    y = alt.Y("column:N", sort=kept.sort_values("blanks_before", ascending=False)["column"].tolist(), title=None)
+    line = alt.Chart(kept).mark_rule(color="#C3C2B7", strokeWidth=2).encode(y=y, x="blanks_before:Q", x2="blanks_after:Q")
+    encoding = dict(
+        y=y,
+        x=alt.X("blanks:Q", title="Blank cells", axis=alt.Axis(format="d", tickMinStep=1)),
+        color=alt.Color("when:N", scale=WHEN_COLORS, legend=alt.Legend(title=None, orient="top")),
+        tooltip=["column", "when", "blanks"],
+    )
+    # Before is a ring and After a dot inside it, so both show when the count didn't change.
+    before = alt.Chart(long[long["when"] == "Before"]).mark_point(
+        shape="circle", filled=False, size=220, strokeWidth=2.5, opacity=1
+    ).encode(**encoding)
+    after = alt.Chart(long[long["when"] == "After"]).mark_circle(size=90, opacity=1).encode(**encoding)
+    # Streamlit counts the legend and axis in the height, so leave room for them.
+    return (line + before + after).properties(height=60 * len(kept) + 100)
+
+
+def before_after_boxplot(raw: pd.Series, cleaned: pd.Series):
+    """Box plots of one column before and after, on one axis (whiskers at 1.5 × IQR)."""
+    data = pd.concat([
+        pd.DataFrame({"when": "Before", "value": pd.to_numeric(raw, errors="coerce").astype("float64")}),
+        pd.DataFrame({"when": "After", "value": pd.to_numeric(cleaned, errors="coerce").astype("float64")}),
+    ]).dropna()
+    return alt.Chart(data).mark_boxplot(extent=1.5, size=28).encode(
+        x=alt.X("value:Q", title=raw.name),
+        y=alt.Y("when:N", sort=["Before", "After"], title=None),
+        color=alt.Color("when:N", scale=WHEN_COLORS, legend=None),
+    ).properties(height=150)
 
 st.set_page_config(page_title="Data Cleaning Agent", page_icon="🧹", layout="wide")
 st.title("🧹 Data Cleaning Agent")
@@ -104,22 +158,76 @@ st.caption(
     f"outliers {settings_used[agent.response['outlier_action']]}."
 )
 
-st.subheader("Cleaned Data")
-st.write(f"Shape: {df_cleaned.shape[0]} rows × {df_cleaned.shape[1]} columns")
-st.dataframe(df_cleaned.head(), hide_index=True)
-st.download_button(
-    "Download Cleaned Data",
-    data=df_cleaned.to_csv(index=False),
-    file_name="cleaned_data.csv",
-    mime="text/csv",
-)
-
+overview_tab, data_tab, report_tab, code_tab = st.tabs(["Overview", "Cleaned data", "Report", "Code"])
 report = agent.get_cleaning_report()
-st.subheader("Cleaning Report")
-st.write(f"Rows: {report['rows_before']} → {report['rows_after']}")
-st.dataframe(report["columns"], hide_index=True)
-st.markdown("**Outliers**")
-if report["outliers"].empty:
-    st.write("No outliers found.")
-else:
-    st.dataframe(report["outliers"], hide_index=True)
+
+with overview_tab:
+    before, after = quality_metrics(df_raw), quality_metrics(df_cleaned)
+    for column_ui, (key, label) in zip(st.columns(len(METRIC_LABELS)), METRIC_LABELS.items()):
+        change = after[key] - before[key]
+        column_ui.metric(
+            label,
+            after[key],
+            delta=change or None,
+            delta_color="off" if key in ("rows", "columns") else "inverse",
+            help=f"Before cleaning: {before[key]}",
+        )
+    st.markdown("**Blank cells per column, before and after**")
+    chart = blanks_dumbbell(report["columns"])
+    if chart is None:
+        st.write("No blanks in the kept columns.")
+    else:
+        st.altair_chart(chart, use_container_width=True)
+    dropped = report["columns"][report["columns"]["status"] == "dropped"]
+    if not dropped.empty:
+        st.caption("Dropped columns: " + ", ".join(
+            f"{row.column} ({int(row.blanks_before)} blank)" for row in dropped.itertuples()
+        ))
+
+with data_tab:
+    st.write(f"Shape: {df_cleaned.shape[0]} rows × {df_cleaned.shape[1]} columns")
+    st.dataframe(df_cleaned, hide_index=True)
+    st.download_button(
+        "Download Cleaned Data",
+        data=df_cleaned.to_csv(index=False),
+        file_name="cleaned_data.csv",
+        mime="text/csv",
+    )
+
+with report_tab:
+    st.markdown("**Checks**")
+    if error:
+        st.error("Failed after the retries:\n" + "\n".join(
+            f"- {failure}" for failure in error.removeprefix("Checks failed: ").split("; ")
+        ))
+    else:
+        st.success(f"All {len(CHECK_RULES)} checks passed.")
+    st.caption(" · ".join(CHECK_RULES))
+
+    st.markdown(f"**Columns** (rows: {report['rows_before']} → {report['rows_after']})")
+    st.dataframe(report["columns"], hide_index=True)
+
+    st.markdown("**Outliers**")
+    if report["outliers"].empty:
+        st.write("No outliers found.")
+    else:
+        st.dataframe(report["outliers"], hide_index=True)
+        for row in report["outliers"].itertuples():
+            flagged, total = row.n_low + row.n_high, int(df_raw[row.column].notna().sum())
+            if flagged / total > 0.05:
+                st.info(
+                    f"{row.column}: {flagged} of {total} values ({flagged / total:.0%}) are outliers. "
+                    "With more than 5% flagged, winsorizing at 95% can't cap them all; Set as NA may suit this column better."
+                )
+
+    numeric = [c for c in df_raw.select_dtypes("number").columns if c in df_cleaned.columns]
+    st.markdown("**Distribution before and after**")
+    if not numeric:
+        st.write("No numeric columns.")
+    else:
+        picked = st.selectbox("Column", numeric)
+        st.altair_chart(before_after_boxplot(df_raw[picked], df_cleaned[picked]), use_container_width=True)
+
+with code_tab:
+    st.code(agent.get_data_cleaner_function() or "", language="python")
+    st.caption(f"Retries used: {agent.response['retry_count']} of {agent.response['max_retries']}.")
