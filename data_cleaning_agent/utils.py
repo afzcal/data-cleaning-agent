@@ -81,21 +81,20 @@ def execute_agent_code(state, data_key, code_snippet_key, result_key, error_key,
     agent_code = state.get(code_snippet_key)
     df = pd.DataFrame.from_dict(data)
     
-    # Execute the LLM-generated code in isolated namespace
+    # Load and run the LLM-generated code. Any failure, including code that
+    # doesn't load, becomes an error for the fix step instead of a crash.
     # Note: exec() can be risky - only use with trusted LLM-generated code
-    local_vars = {}
-    global_vars = {}
-    exec(agent_code, global_vars, local_vars)
-    
-    # Get the function from executed code
-    agent_function = local_vars.get(agent_function_name)
-    if not agent_function or not callable(agent_function):
-        raise ValueError(f"Function '{agent_function_name}' not found in generated code.")
-    
-    # Run the function and handle errors
     agent_error = None
     result = None
     try:
+        local_vars = {}
+        global_vars = {}
+        exec(agent_code, global_vars, local_vars)
+
+        agent_function = local_vars.get(agent_function_name)
+        if not agent_function or not callable(agent_function):
+            raise ValueError(f"Function '{agent_function_name}' not found in generated code.")
+
         result = agent_function(df)
         if isinstance(result, pd.DataFrame):
             result = result.to_dict()

@@ -3,7 +3,13 @@ import math
 import numpy as np
 import pandas as pd
 
-from data_cleaning_agent.utils import check_cleaned_data, cleaning_report, outlier_bounds, whole_number_columns
+from data_cleaning_agent.utils import (
+    check_cleaned_data,
+    cleaning_report,
+    execute_agent_code,
+    outlier_bounds,
+    whole_number_columns,
+)
 
 
 def test_whole_number_columns():
@@ -145,3 +151,20 @@ def test_report_no_outliers_is_empty_with_columns():
         "column", "n_low", "n_high", "lower", "upper", "action",
         "cap_low", "cap_high", "min_before", "max_before", "min_after", "max_after",
     ]
+
+
+def run_code(code):
+    state = {"data_raw": pd.DataFrame({"x": [1, 2]}).to_dict(), "code": code}
+    return execute_agent_code(state, "data_raw", "code", "result", "error", "data_cleaner")
+
+
+def test_execute_syntax_error_returns_error():
+    out = run_code("def data_cleaner(data_raw)\n    return data_raw")
+    assert out["result"] is None
+    assert "error" in out["error"].lower()
+
+
+def test_execute_missing_function_returns_error():
+    out = run_code("def other_name(data_raw):\n    return data_raw")
+    assert out["result"] is None
+    assert "data_cleaner" in out["error"]
