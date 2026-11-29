@@ -14,6 +14,8 @@ from .utils import (
     get_dataframe_summary,
     execute_agent_code,
     fix_agent_code,
+    check_cleaned_data,
+    cleaning_report,
 )
 
 # Setup
@@ -164,7 +166,9 @@ class LightweightDataCleaningAgent:
         Retrieves the cleaned data stored after running invoke_agent.
         """
         if self.response:
-            return pd.DataFrame(self.response.get("data_cleaned"))
+            # Types are lost when data passes between nodes as a dict; this restores
+            # whole-number columns as integers (Int64, blanks allowed).
+            return pd.DataFrame(self.response.get("data_cleaned")).convert_dtypes()
         
     def get_data_raw(self):
         """
@@ -173,6 +177,20 @@ class LightweightDataCleaningAgent:
         if self.response:
             return pd.DataFrame(self.response.get("data_raw"))
     
+    def get_cleaning_report(self):
+        """
+        Retrieves what the cleaning changed: row counts, columns, and outliers.
+        """
+        if self.response:
+            return cleaning_report(self.get_data_raw(), self.get_data_cleaned(), self.response.get("outlier_action"))
+
+    def get_data_cleaner_error(self):
+        """
+        Retrieves the error or failed checks left after the last try, or None.
+        """
+        if self.response:
+            return self.response.get("data_cleaner_error")
+
     def get_data_cleaner_function(self):
         """
         Retrieves the agent's cleaning function code.
@@ -337,6 +355,25 @@ def make_lightweight_data_cleaning_agent(
             function_name=state.get("data_cleaner_function_name"),
         )
 
+    def validate_cleaned_data(state: GraphState):
+        """
+        Check the cleaned data against the cleaning rules. A failed check is
+        handled like a code error, so the fix step gets to correct it.
+        """
+        if state.get("data_cleaner_error"):
+            return {}
+        if state.get("data_cleaned") is None:
+            return {"data_cleaner_error": "Checks failed: the cleaning function returned no data"}
+        failures = check_cleaned_data(
+            pd.DataFrame.from_dict(state["data_raw"]),
+            pd.DataFrame.from_dict(state["data_cleaned"]),
+            state.get("fill_missing", False),
+            state.get("outlier_action", "nothing"),
+        )
+        if failures:
+            return {"data_cleaner_error": "Checks failed: " + "; ".join(failures)}
+        return {}
+
     # Build the workflow graph
     workflow = StateGraph(GraphState)
     
@@ -344,12 +381,14 @@ def make_lightweight_data_cleaning_agent(
     workflow.add_node("create_data_cleaner_code", create_data_cleaner_code)
     workflow.add_node("execute_data_cleaner_code", execute_data_cleaner_code)
     workflow.add_node("fix_data_cleaner_code", fix_data_cleaner_code)
+    workflow.add_node("validate_cleaned_data", validate_cleaned_data)
     
     # Set entry point
     workflow.set_entry_point("create_data_cleaner_code")
     
     # Add edges
     workflow.add_edge("create_data_cleaner_code", "execute_data_cleaner_code")
+    workflow.add_edge("execute_data_cleaner_code", "validate_cleaned_data")
     workflow.add_edge("fix_data_cleaner_code", "execute_data_cleaner_code")
     
     # Conditional routing: retry with fixes if error occurs and retries remain
@@ -363,7 +402,7 @@ def make_lightweight_data_cleaning_agent(
         return "fix_code" if (has_error and can_retry) else "end"
     
     workflow.add_conditional_edges(
-        "execute_data_cleaner_code",
+        "validate_cleaned_data",
         should_retry,
         {
             "fix_code": "fix_data_cleaner_code",
