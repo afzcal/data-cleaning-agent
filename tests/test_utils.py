@@ -8,6 +8,7 @@ from data_cleaning_agent.utils import (
     cleaning_report,
     execute_agent_code,
     outlier_bounds,
+    quality_metrics,
     whole_number_columns,
 )
 
@@ -168,3 +169,12 @@ def test_execute_missing_function_returns_error():
     out = run_code("def other_name(data_raw):\n    return data_raw")
     assert out["result"] is None
     assert "data_cleaner" in out["error"]
+
+
+def test_quality_metrics():
+    df = pd.DataFrame({
+        "name": ["a", "b", "b", "c", "d"],
+        "x": [10.0, 11.0, 11.0, 12.0, 100.0],
+        "city": ["p", np.nan, np.nan, "q", "r"],
+    })
+    assert quality_metrics(df) == {"rows": 5, "columns": 3, "blank_cells": 2, "duplicate_rows": 1, "outliers": 1}

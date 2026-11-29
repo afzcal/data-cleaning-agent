@@ -285,3 +285,14 @@ def cleaning_report(raw: pd.DataFrame, cleaned: pd.DataFrame, outlier_action: st
         "columns": pd.DataFrame(columns),
         "outliers": pd.DataFrame(outliers, columns=OUTLIER_REPORT_COLUMNS),
     }
+
+
+def quality_metrics(df: pd.DataFrame) -> dict:
+    """Headline data quality numbers for a table, shown before and after cleaning."""
+    return {
+        "rows": len(df),
+        "columns": df.shape[1],
+        "blank_cells": int(df.isna().sum().sum()),
+        "duplicate_rows": int(df.duplicated().sum()),
+        "outliers": sum(b["n_low"] + b["n_high"] for b in outlier_bounds(df).values()),
+    }
