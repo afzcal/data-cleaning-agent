@@ -1,6 +1,7 @@
 # Utility functions for lightweight data cleaning agent
 
 import re
+import math
 import logging
 import pandas as pd
 from langchain_core.output_parsers import BaseOutputParser
@@ -152,3 +153,45 @@ def fix_agent_code(state, code_snippet_key, error_key, llm, prompt_template, fun
         error_key: None,
         retry_count_key: state.get(retry_count_key) + 1
     }
+
+
+def whole_number_columns(df: pd.DataFrame) -> list:
+    """Numeric (not True/False) columns whose non-blank values are all whole numbers."""
+    columns = []
+    for col in df.select_dtypes("number").columns:
+        values = df[col].dropna()
+        if len(values) > 0 and (values % 1 == 0).all():
+            columns.append(col)
+    return columns
+
+
+def outlier_bounds(df: pd.DataFrame) -> dict:
+    """
+    IQR bounds and winsorizing caps for each numeric column that has outliers.
+
+    Outliers are values beyond 1.5 x IQR. A side is capped (at the 5th or 95th
+    percentile) only if it has outliers. In whole-number columns the caps round
+    inward, so a capped value stays inside the percentile.
+    """
+    whole = whole_number_columns(df)
+    bounds = {}
+    for col in df.select_dtypes("number").columns:
+        values = df[col].dropna()
+        if values.empty:
+            continue
+        q1, q3 = values.quantile(0.25), values.quantile(0.75)
+        lower, upper = q1 - 1.5 * (q3 - q1), q3 + 1.5 * (q3 - q1)
+        n_low, n_high = int((values < lower).sum()), int((values > upper).sum())
+        if n_low == 0 and n_high == 0:
+            continue
+        cap_low = float(values.quantile(0.05)) if n_low else None
+        cap_high = float(values.quantile(0.95)) if n_high else None
+        if col in whole:
+            cap_low = math.ceil(cap_low) if cap_low is not None else None
+            cap_high = math.floor(cap_high) if cap_high is not None else None
+        bounds[col] = {
+            "lower": float(lower), "upper": float(upper),
+            "n_low": n_low, "n_high": n_high,
+            "cap_low": cap_low, "cap_high": cap_high,
+        }
+    return bounds
