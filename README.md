@@ -1,144 +1,124 @@
 # Data Cleaning Agent
 
-An AI-powered data cleaning agent that automatically cleans messy datasets using LangChain and LangGraph. The agent uses an LLM to generate and execute Python code for common data cleaning tasks like handling missing values, removing duplicates, and dropping low-quality columns.
+An AI-powered data cleaning agent built with LangChain and LangGraph. An LLM writes Python (pandas) code to clean a CSV, the agent runs that code, checks the result against the cleaning rules, and retries with a fix when the code fails or breaks a rule.
 
-## How It Works
+This version extends the bootcamp starter. By default it leaves blanks and outliers alone (many models handle them well, and an invented value is worse than an honest blank), makes filling and outlier treatment opt-in settings, checks the generated code's output with plain pandas, and shows what changed.
 
-The agent follows a simple workflow:
-1. **Analyze**: Examines your dataset structure and identifies data quality issues
-2. **Generate**: Uses an LLM to create custom Python cleaning code based on the data
-3. **Execute**: Runs the generated code to clean your data
-4. **Retry**: Automatically fixes errors if the generated code fails (up to 3 attempts)
+![Issues found in the raw data, and the settings](docs/app_issues_found.png)
 
-This approach combines the flexibility of LLMs with the reliability of pandas operations.
+## What's new
+
+**Cleaning features**
+
+- **Blanks: leave them, or fill them (setting).** Off by default. When on, numeric columns get the mean (rounded in whole-number columns) and text columns the most common value, or "Unknown" when the top value is tied. A `<column>_missing` True/False column records which values were filled.
+- **Outliers: nothing, set as NA, or winsorize (setting).** Outliers are values beyond 1.5 × IQR. Winsorizing caps at the 95th percentile only if a column has high outliers, at the 5th only if it has low ones, and changes nothing else.
+- **Whole-number columns stay whole.** `age` or `salary` come out as integers, with blanks allowed, instead of 33.0632.
+- **Mostly-blank rows are removed** (more than half their fields blank), on top of the starter's rules: drop columns over 40% blank, and remove duplicate rows.
+- **Checks in the retry loop.** A new `validate_cleaned_data` step checks the output in plain pandas: no mostly-blank rows left, whole numbers stay whole, blanks are handled as the setting says, and outliers are handled as the setting says (only values beyond a cap may move). A broken rule goes back to the LLM like a code error, up to 3 retries.
+- **Code that won't load is retried too.** A syntax error in the generated code used to crash the app.
+
+**Interface**
+
+- **Issues found:** after upload, plain sentences per problem (blanks per column, duplicates, mostly-blank rows, outliers), before you choose the settings.
+- **Settings in the sidebar,** plus custom instructions for the agent. The settings win if they conflict.
+- **Four tabs of results.** Overview: rows, columns, blank cells, duplicates, and outliers, before and after, plus a chart of blanks per column. Cleaned data: the table and a download. Report: the checks, a table of what happened to each column, the outliers with their caps, and before/after box plots. Code: the function the LLM wrote, and how many retries it took.
+- **Results stay put** when you download or change a setting, and clear when you upload another file. Unreadable files and a missing API key show a plain message.
+
+![Report tab: outliers table, the 5% note, and before/after box plots](docs/app_report_outliers.png)
+
+## How it works
+
+```
+create code → execute → validate → end   (when the checks pass, or after 3 retries)
+                 ↑          │
+                 │          │ error or failed check, retries left
+                 └── fix ←──┘
+```
+
+1. **Create:** the LLM gets a summary of the data (column types and missing percentages) and a numbered list of cleaning steps, built from the two settings. It writes a `data_cleaner()` function.
+2. **Execute:** the function runs on the data.
+3. **Validate:** plain pandas checks compare the output with the input and the settings.
+4. **Fix:** on an error or a failed check, the LLM gets its code and the message, and tries again (up to 3 times).
+
+The data passes between steps as a dict, which loses column types, so `get_data_cleaned()` restores them (`convert_dtypes()`).
 
 ## Setup
 
-### Prerequisites
-
-- **Python 3.9 or higher** (3.9, 3.10, 3.11, 3.12, or 3.13) - **Note**: Python 3.9.7 is not supported due to a Streamlit compatibility issue
-- **Poetry** (dependency manager)
-- **OpenAI API Key**
-
-### Installation Steps
-
-1. **Install Poetry** (if not already installed):
-   
-   **Windows (PowerShell)**:
-   ```powershell
-   (Invoke-WebRequest -Uri https://install.python-poetry.org -UseBasicParsing).Content | py -
-   ```
-   
-   **macOS/Linux**:
-   ```bash
-   curl -sSL https://install.python-poetry.org | python3 -
-   ```
-   
-   After installation, restart your terminal. If `poetry` command is not found:
-   - **Windows**: Add `%APPDATA%\Python\Scripts` to your system PATH
-   - **macOS/Linux**: Add `export PATH="$HOME/.local/bin:$PATH"` to your `~/.bashrc` or `~/.zshrc`
-
-2. **Install dependencies**:
-   ```bash
-   poetry install
-   ```
-   
-   This will install all dependencies with the exact versions specified in `poetry.lock`, ensuring consistency across all environments.
-
-3. **Set up your OpenAI API key**:
-   
-   **Windows**:
-   ```powershell
-   copy .env.example .env
-   ```
-   
-   **macOS/Linux**:
-   ```bash
-   cp .env.example .env
-   ```
-   
-   Then edit `.env` and add your OpenAI API key:
-   ```
-   OPENAI_API_KEY=sk-your-key-here
-   ```
-
-### Multiple Python Versions?
-
-If you have multiple Python versions installed and want to use a specific one:
+Prerequisites: Python 3.9 or newer (not 3.9.7), [Poetry](https://python-poetry.org/), and an OpenAI API key.
 
 ```bash
-# Tell Poetry which Python to use
-poetry env use python3.11  # or python3.9, python3.10, python3.12, etc.
-
-# Then install dependencies
 poetry install
+cp .env.example .env    # then put your key in .env: OPENAI_API_KEY=sk-...
 ```
 
-Poetry will create a virtual environment with your chosen Python version.
+If you have several Pythons, pick one first: `poetry env use python3.11`.
 
 ## Usage
 
-### Streamlit Web Interface
-
-The easiest way to use the agent is through the web interface:
+### Streamlit app
 
 ```bash
 poetry run streamlit run app.py
 ```
 
-Then:
-1. Upload your CSV file
-2. Click "Clean Data"
-3. Download the cleaned dataset
+Open http://localhost:8501, upload a CSV, choose the settings in the sidebar, and click **Clean data**. Two test files are in `data/`: `sample_data.csv` (blanks, a duplicate, and a mostly-blank row) and `missing_and_outliers.csv` (blanks and outliers on both sides).
 
 ### Python API
-
-For programmatic use or integration into data pipelines:
 
 ```python
 import pandas as pd
 from langchain_openai import ChatOpenAI
 from data_cleaning_agent import LightweightDataCleaningAgent
 
-# Initialize the agent with an LLM
-llm = ChatOpenAI(model="gpt-4o-mini", temperature=0)
-agent = LightweightDataCleaningAgent(model=llm)
-
-# Load your messy data
-df = pd.read_csv("your_data.csv")
-
-# Run the cleaning agent
-agent.invoke_agent(data_raw=df)
-
-# Get the cleaned dataset
-cleaned_df = agent.get_data_cleaned()
-
-# Save or use the cleaned data
-cleaned_df.to_csv("cleaned_data.csv", index=False)
-```
-
-**Optional: Provide custom instructions**
-
-```python
-# Give specific cleaning instructions to the agent
+agent = LightweightDataCleaningAgent(model=ChatOpenAI(model="gpt-4o-mini", temperature=0))
 agent.invoke_agent(
-    data_raw=df,
-    user_instructions="Remove columns with more than 30% missing values and standardize date formats"
+    data_raw=pd.read_csv("data/missing_and_outliers.csv"),
+    fill_missing=False,              # True: fill blanks and add <column>_missing flags
+    outlier_action="winsorize",      # "nothing" (default), "set_na", or "winsorize"
+    user_instructions=None,          # optional extra instructions
 )
+
+cleaned = agent.get_data_cleaned()           # the cleaned DataFrame
+report = agent.get_cleaning_report()         # rows before/after, columns table, outliers table
+error = agent.get_data_cleaner_error()       # None, or what still failed after the retries
+code = agent.get_data_cleaner_function()     # the code the LLM wrote
 ```
 
-## Project Structure
+### Tests
+
+```bash
+poetry run pytest -q
+```
+
+The tests cover the checks, the report, the prompt's steps, and the retry loop (with a fake LLM, so they make no API calls).
+
+## Docker
+
+The image installs only the app's runtime dependencies. The API key is passed in when the container starts and is never built into the image (`.dockerignore` keeps `.env` out).
+
+```bash
+docker build -t data-cleaning-agent .
+docker run --rm -p 8501:8501 --env-file .env data-cleaning-agent
+```
+
+Then open http://localhost:8501. Without `--env-file`, the app opens but asks for a key when you click **Clean data**.
+
+## Deploying (Render, not done yet)
+
+The container listens on the `PORT` environment variable when a host sets it, and on 8501 otherwise, so it can run on a container host such as Render without changes: create a web service from this repo with the Docker runtime, and set `OPENAI_API_KEY` in the service's environment settings. A public URL would spend your OpenAI key for anyone who finds it, so put it behind a password or suspend it after use.
+
+## Project structure
 
 ```
 data-cleaning-agent/
 ├── data_cleaning_agent/
-│   ├── __init__.py
-│   ├── data_cleaning_agent.py  # Main agent class
-│   └── utils.py                # Utility functions
+│   ├── data_cleaning_agent.py  # The agent: settings, prompt steps, graph (create, execute, validate, fix)
+│   └── utils.py                # Checks, report, quality metrics and issues, code execution
 ├── app.py                      # Streamlit interface
-├── pyproject.toml              # Dependencies configuration
-├── poetry.lock                 # Locked dependency versions
-└── README.md
+├── tests/                      # pytest tests (no API calls)
+├── data/                       # Test CSV files
+├── docs/                       # Screenshots for this README
+├── Dockerfile
+├── pyproject.toml
+└── poetry.lock
 ```
-
-**Important**: The `poetry.lock` file is committed to ensure all users get identical, tested dependency versions.
