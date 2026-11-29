@@ -3,7 +3,7 @@ import math
 import numpy as np
 import pandas as pd
 
-from data_cleaning_agent.utils import outlier_bounds, whole_number_columns
+from data_cleaning_agent.utils import check_cleaned_data, outlier_bounds, whole_number_columns
 
 
 def test_whole_number_columns():
@@ -46,3 +46,66 @@ def test_outlier_bounds_skips_clean_constant_blank_and_text():
         "flag": [True, False] * 5,
     })
     assert outlier_bounds(df) == {}
+
+
+AGES = [22, 24, 25, 26, 27, 28, 29, 30, 31, 200]
+
+
+def test_check_mostly_blank_rows():
+    raw = pd.DataFrame({"name": ["a", "b", "c"], "age": [1.0, np.nan, 3.0], "city": ["x", np.nan, "z"]})
+    failures = check_cleaned_data(raw, raw, fill_missing=False, outlier_action="nothing")
+    assert any("more than half" in f for f in failures)
+    assert check_cleaned_data(raw, raw.drop(index=1), False, "nothing") == []
+
+
+def test_check_whole_numbers():
+    raw = pd.DataFrame({"age": [28.0, np.nan, 45.0]})
+    filled_with_decimal = pd.DataFrame({"age": [28.0, 33.0632, 45.0]})
+    failures = check_cleaned_data(raw, filled_with_decimal, False, "nothing")
+    assert any("'age'" in f and "whole" in f for f in failures)
+    assert check_cleaned_data(raw, pd.DataFrame({"age": [28.0, 33.0, 45.0]}), False, "nothing") == []
+
+
+def test_check_fill_on_needs_no_blanks_and_flags():
+    raw = pd.DataFrame({
+        "name": list("abcdef"),
+        "salary": [50.0, np.nan, 60.0, np.nan, 70.0, 80.0],
+        "age": [30.0, 31.0, 32.0, np.nan, 34.0, 35.0],
+    })
+    good = raw.drop(index=3).copy()
+    good["salary_missing"] = good["salary"].isna()
+    good["salary"] = good["salary"].fillna(65.0)
+    assert check_cleaned_data(raw, good, fill_missing=True, outlier_action="nothing") == []
+
+    no_flag = good.drop(columns="salary_missing")
+    assert any("salary_missing" in f for f in check_cleaned_data(raw, no_flag, True, "nothing"))
+
+    blank_left = good.copy()
+    blank_left.loc[1, "salary"] = np.nan
+    assert any("blank" in f for f in check_cleaned_data(raw, blank_left, True, "nothing"))
+
+
+def test_check_fill_off_rejects_missing_flags():
+    raw = pd.DataFrame({"name": ["a", "b"], "salary": [50.0, np.nan]})
+    flagged = raw.assign(salary_missing=[False, True])
+    assert any("salary_missing" in f for f in check_cleaned_data(raw, flagged, False, "nothing"))
+
+
+def test_check_outliers_set_na_and_winsorize():
+    raw = pd.DataFrame({"name": list("abcdefghij"), "age": [float(a) for a in AGES]})
+    cap_high = outlier_bounds(raw)["age"]["cap_high"]
+
+    def with_last_age(value):
+        return raw.assign(age=[float(a) for a in AGES[:-1]] + [value])
+
+    assert check_cleaned_data(raw, with_last_age(200.0), False, "nothing") == []
+    assert any("'age'" in f for f in check_cleaned_data(raw, with_last_age(200.0), False, "set_na"))
+    assert check_cleaned_data(raw, with_last_age(np.nan), False, "set_na") == []
+    assert any("'age'" in f for f in check_cleaned_data(raw, with_last_age(200.0), False, "winsorize"))
+    assert check_cleaned_data(raw, with_last_age(float(cap_high)), False, "winsorize") == []
+    assert any("'age'" in f for f in check_cleaned_data(raw, with_last_age(float(cap_high + 1)), False, "winsorize"))
+
+
+def test_check_passes_on_text_only_data():
+    raw = pd.DataFrame({"name": ["a", "b"], "city": ["x", None]})
+    assert check_cleaned_data(raw, raw, fill_missing=False, outlier_action="winsorize") == []

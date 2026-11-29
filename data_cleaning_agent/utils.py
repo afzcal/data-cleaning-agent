@@ -195,3 +195,50 @@ def outlier_bounds(df: pd.DataFrame) -> dict:
             "cap_low": cap_low, "cap_high": cap_high,
         }
     return bounds
+
+
+def check_cleaned_data(raw: pd.DataFrame, cleaned: pd.DataFrame, fill_missing: bool, outlier_action: str) -> list:
+    """
+    Check the cleaned data against the cleaning rules. Returns a list of failures,
+    each a plain sentence for the LLM that fixes the code; empty means all passed.
+    """
+    failures = []
+
+    mostly_blank = int((cleaned.isna().sum(axis=1) > cleaned.shape[1] / 2).sum())
+    if mostly_blank:
+        failures.append(f"{mostly_blank} row(s) still have more than half their fields blank; remove those rows.")
+
+    for col in whole_number_columns(raw):
+        if col in cleaned.columns:
+            values = pd.to_numeric(cleaned[col], errors="coerce").dropna()
+            if not (values % 1 == 0).all():
+                failures.append(f"Column '{col}' held only whole numbers but now has decimals; round any value set in it.")
+
+    added_flags = [c for c in cleaned.columns if str(c).endswith("_missing") and c not in raw.columns]
+    if fill_missing:
+        blanks_left = int(cleaned.isna().sum().sum())
+        if blanks_left:
+            failures.append(f"Filling is on, but {blanks_left} blank value(s) are left.")
+        rows_removed = len(raw) - len(cleaned)
+        for col in raw.columns:
+            # More blanks than removed rows means at least one blank survived and was filled.
+            if col in cleaned.columns and raw[col].isna().sum() > rows_removed and f"{col}_missing" not in cleaned.columns:
+                failures.append(f"Column '{col}' had blanks that were filled, but there is no '{col}_missing' flag column.")
+    elif added_flags:
+        failures.append(f"Filling is off, so there should be no flag columns, but found: {', '.join(added_flags)}.")
+
+    if outlier_action in ("set_na", "winsorize"):
+        for col, b in outlier_bounds(raw).items():
+            if col not in cleaned.columns:
+                continue
+            values = pd.to_numeric(cleaned[col], errors="coerce")
+            if outlier_action == "set_na":
+                low, high = b["lower"], b["upper"]
+                rule = f"set to NA (keep values within {low:.2f} to {high:.2f})"
+            else:
+                low, high = b["cap_low"], b["cap_high"]
+                rule = f"capped (low cap: {low}, high cap: {high})"
+            if (low is not None and (values < low).any()) or (high is not None and (values > high).any()):
+                failures.append(f"Outliers in column '{col}' should be {rule}, but values beyond that remain.")
+
+    return failures
