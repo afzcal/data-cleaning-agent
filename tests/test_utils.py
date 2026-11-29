@@ -8,6 +8,7 @@ from data_cleaning_agent.utils import (
     cleaning_report,
     execute_agent_code,
     outlier_bounds,
+    quality_issues,
     quality_metrics,
     whole_number_columns,
 )
@@ -178,3 +179,29 @@ def test_quality_metrics():
         "city": ["p", np.nan, np.nan, "q", "r"],
     })
     assert quality_metrics(df) == {"rows": 5, "columns": 3, "blank_cells": 2, "duplicate_rows": 1, "outliers": 1}
+
+
+def test_quality_issues_lists_each_problem_in_plain_words():
+    df = pd.DataFrame({
+        "name": ["a", "b", "b", "c", "d", "e"],
+        "age": [23.0, 25.0, 25.0, 24.0, np.nan, 200.0],
+        "employee_id": ["E1", np.nan, np.nan, np.nan, np.nan, np.nan],
+        "city": ["p", "q", "q", "r", np.nan, "s"],
+    })
+    assert quality_issues(df) == [
+        "employee_id: 5 of 6 blank (83%)",
+        "age: 1 of 6 blank (17%)",
+        "city: 1 of 6 blank (17%)",
+        "1 duplicate row",
+        "1 row with more than half its fields blank",
+        "age: 1 high outlier (above 26.5)",
+    ]
+
+
+def test_quality_issues_none_on_clean_data():
+    assert quality_issues(pd.DataFrame({"x": [1, 2, 3], "y": ["a", "b", "c"]})) == []
+
+
+def test_quality_issues_outliers_on_both_sides():
+    df = pd.DataFrame({"score": [15.0, 80.5, 81.0, 82.5, 83.0, 84.0, 85.5, 86.0, 87.0, 250.0]})
+    assert quality_issues(df) == ["score: 1 low and 1 high outliers (outside 74.62 to 92.62)"]

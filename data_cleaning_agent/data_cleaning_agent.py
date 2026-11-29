@@ -277,6 +277,7 @@ def make_lightweight_data_cleaning_agent(
 
             User Instructions:
             {user_instructions}
+            If these instructions conflict with the cleaning steps above, follow the cleaning steps.
 
             Dataset Summary:
             {all_datasets_summary}

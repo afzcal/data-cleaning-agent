@@ -296,3 +296,35 @@ def quality_metrics(df: pd.DataFrame) -> dict:
         "duplicate_rows": int(df.duplicated().sum()),
         "outliers": sum(b["n_low"] + b["n_high"] for b in outlier_bounds(df).values()),
     }
+
+
+def quality_issues(df: pd.DataFrame) -> list:
+    """Data quality problems in plain sentences, shown before cleaning."""
+    issues = []
+    rows = len(df)
+
+    blanks = df.isna().sum()
+    for col in blanks[blanks > 0].sort_values(ascending=False, kind="stable").index:
+        issues.append(f"{col}: {blanks[col]} of {rows} blank ({blanks[col] / rows:.0%})")
+
+    duplicates = int(df.duplicated().sum())
+    if duplicates:
+        issues.append(f"{duplicates} duplicate row{'s' if duplicates > 1 else ''}")
+
+    mostly_blank = int((df.isna().sum(axis=1) > df.shape[1] / 2).sum())
+    if mostly_blank:
+        issues.append(
+            f"{mostly_blank} row with more than half its fields blank" if mostly_blank == 1
+            else f"{mostly_blank} rows with more than half their fields blank"
+        )
+
+    for col, b in outlier_bounds(df).items():
+        lower, upper = f"{round(b['lower'], 2):g}", f"{round(b['upper'], 2):g}"
+        if b["n_low"] and b["n_high"]:
+            issues.append(f"{col}: {b['n_low']} low and {b['n_high']} high outliers (outside {lower} to {upper})")
+        elif b["n_high"]:
+            issues.append(f"{col}: {b['n_high']} high outlier{'s' if b['n_high'] > 1 else ''} (above {upper})")
+        else:
+            issues.append(f"{col}: {b['n_low']} low outlier{'s' if b['n_low'] > 1 else ''} (below {lower})")
+
+    return issues
