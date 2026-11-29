@@ -10,7 +10,7 @@ This version extends the bootcamp starter. By default it leaves blanks and outli
 
 **Cleaning features**
 
-- **Blanks: leave them, or fill them (setting).** Off by default. When on, numeric columns get the mean (rounded in whole-number columns) and text columns the most common value, or "Unknown" when the top value is tied. A `<column>_missing` True/False column records which values were filled.
+- **Blanks: leave them, or fill them (Fill missing values checkbox).** Unchecked by default. When checked, numeric columns get the mean (rounded in whole-number columns) and text columns the most common value, or "Unknown" when the top value is tied. A `<column>_missing` True/False column records which values were filled.
 - **Outliers: nothing, set as NA, or winsorize (setting).** Outliers are values beyond 1.5 × IQR. Winsorizing caps at the 95th percentile only if a column has high outliers, at the 5th only if it has low ones, and changes nothing else.
 - **Whole-number columns stay whole.** `age` or `salary` come out as integers, with blanks allowed, instead of 33.0632.
 - **Mostly-blank rows are removed** (more than half their fields blank), on top of the starter's rules: drop columns over 40% blank, and remove duplicate rows.

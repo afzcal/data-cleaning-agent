@@ -80,7 +80,7 @@ with st.sidebar:
     fill_missing = st.checkbox(
         "Fill missing values",
         value=False,
-        help="Off: blanks stay blank. On: blanks are filled, and a <column>_missing column marks which ones.",
+        help="Unchecked: blanks stay blank. Checked: blanks are filled, and a <column>_missing column marks which ones.",
     )
     outlier_label = st.selectbox(
         "Outliers",

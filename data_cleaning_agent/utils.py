@@ -268,7 +268,7 @@ def check_cleaned_data(raw: pd.DataFrame, cleaned: pd.DataFrame, fill_missing: b
     if fill_missing:
         blanks_left = int(cleaned.isna().sum().sum())
         if blanks_left:
-            failures.append(f"Filling is on, but {blanks_left} blank value(s) are left.")
+            failures.append(f"Blanks should be filled, but {blanks_left} blank value(s) are left.")
         rows_removed = len(raw) - len(cleaned)
         for col in raw.columns:
             # More blanks than removed rows means at least one blank survived and was filled.
@@ -276,13 +276,13 @@ def check_cleaned_data(raw: pd.DataFrame, cleaned: pd.DataFrame, fill_missing: b
                 failures.append(f"Column '{col}' had blanks that were filled, but there is no '{col}_missing' flag column.")
     else:
         if added_flags:
-            failures.append(f"Filling is off, so there should be no flag columns, but found: {', '.join(added_flags)}.")
+            failures.append(f"Blanks should be left as they are, so there should be no flag columns, but found: {', '.join(added_flags)}.")
         rows_removed = len(raw) - len(cleaned)
         for col in raw.columns:
             # Removing rows can drop at most one blank per row; any other missing blank was filled.
             if col in cleaned.columns and cleaned[col].isna().sum() < raw[col].isna().sum() - rows_removed:
                 failures.append(
-                    f"Filling is off, but blanks in column '{col}' were filled; leave blank values as they are "
+                    f"Blanks in column '{col}' were filled, but they should be left as they are "
                     "(blank outliers are not outliers, and casting to an integer type must keep blanks)."
                 )
 
