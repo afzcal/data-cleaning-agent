@@ -10,6 +10,10 @@ RUN poetry install --only main --no-root --no-interaction
 
 COPY . .
 
+# Run as a regular user, not root. It owns /app so the agent can write its logs/ folder.
+RUN useradd --create-home appuser && chown -R appuser /app
+USER appuser
+
 ENV STREAMLIT_BROWSER_GATHER_USAGE_STATS=false
 EXPOSE 8501
 

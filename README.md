@@ -105,7 +105,7 @@ Then open http://localhost:8501. Without `--env-file`, the app opens but asks fo
 
 ## Deploying (Render, not done yet)
 
-The container listens on the `PORT` environment variable when a host sets it, and on 8501 otherwise, so it can run on a container host such as Render without changes: create a web service from this repo with the Docker runtime, and set `OPENAI_API_KEY` in the service's environment settings. A public URL would spend your OpenAI key for anyone who finds it, so put it behind a password or suspend it after use.
+The container listens on the `PORT` environment variable when a host sets it, and on 8501 otherwise, so it can run on a container host such as Render without changes: create a web service from this repo with the Docker runtime, and set `OPENAI_API_KEY` in the service's environment settings. Before making it public, know the risk: anyone with the URL spends your OpenAI key, and because the Custom instructions box steers code that the app runs, a visitor could get that code to read the key or run commands inside the container. Put it behind a password (or keep it private), and suspend it after use. The container runs as a regular user, not root.
 
 ## Project structure
 
