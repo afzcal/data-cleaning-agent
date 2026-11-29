@@ -25,6 +25,8 @@ This version extends the bootcamp starter. By default it leaves blanks and outli
 - **Settings in the sidebar,** plus custom instructions for the agent. The settings win if they conflict.
 - **Four tabs of results.** Overview: rows, columns, blank cells, duplicates, and outliers, before and after, plus a chart of blanks per column. Cleaned data: the table and a download. Report: the checks, a table of what happened to each column, the known ranges, the outliers with their caps, and before/after box plots. Code: the function the LLM wrote, and how many retries it took.
 - **Results stay put** when you download or change a setting, and clear when you upload another file. Unreadable files and a missing API key show a plain message.
+- **Open a file by its path, and save next to it** (when the app runs on your own computer). Uploaded files reach the app without their location, so they can only be downloaded. A file opened by its path gets a button that saves `<name>_cleaned.csv` in the same folder. If that file already exists, you choose: replace it, or save `<name>_cleaned-v2-YYYYMMDD.csv` (the next free version). The original file is never written to.
+- **Recent files** under the uploader: the last 5 files, so you can reopen one without browsing. Uploads are kept as copies in `recent_files/` (left out of Git and the image); files opened by path are remembered by their path. The Docker image turns off both this and opening by path.
 
 ![Report tab: known ranges, outliers table, the 5% note, and before/after box plots](docs/app_report_outliers.png)
 

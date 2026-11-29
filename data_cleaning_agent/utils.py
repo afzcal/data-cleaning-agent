@@ -4,6 +4,8 @@ import re
 import math
 import logging
 from collections import Counter
+from datetime import date
+from pathlib import Path
 import pandas as pd
 from langchain_core.output_parsers import BaseOutputParser
 
@@ -445,3 +447,22 @@ def quality_issues(df: pd.DataFrame, known_ranges: dict = None) -> list:
             issues.append(f"{col}: {b['n_low']} low outlier{'s' if b['n_low'] > 1 else ''} (below {lower})")
 
     return issues
+
+
+def output_paths(original: Path, today: date) -> tuple:
+    """
+    Where to save cleaned data next to the original file: "<name>_cleaned.csv", and the
+    name to use instead when that one exists, "<name>_cleaned-v<N>-<YYYYMMDD>.csv". The
+    plain file counts as version 1, so N starts at 2 and goes one past the highest version
+    already there, whatever its date.
+    """
+    original = Path(original)
+    stem = original.stem
+    target = original.with_name(f"{stem}_cleaned.csv")
+    versions = [
+        int(m.group(1))
+        for f in original.parent.glob(f"{stem}_cleaned-v*-*.csv")
+        if (m := re.fullmatch(re.escape(stem) + r"_cleaned-v(\d+)-\d{8}\.csv", f.name))
+    ]
+    versioned = original.with_name(f"{stem}_cleaned-v{max(versions, default=1) + 1}-{today:%Y%m%d}.csv")
+    return target, versioned

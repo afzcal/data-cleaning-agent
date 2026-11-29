@@ -17,6 +17,8 @@ USER appuser
 ENV STREAMLIT_BROWSER_GATHER_USAGE_STATS=false
 # No recent-file copies in a container: on a shared host every visitor would see them.
 ENV RECENT_FILES_DIR=""
+# Your Mac's files aren't in the container, so opening and saving by path is off.
+ENV ALLOW_FILE_PATHS=0
 EXPOSE 8501
 
 # The OpenAI key is passed in at run time (docker run --env-file .env), never baked in.

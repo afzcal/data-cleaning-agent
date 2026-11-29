@@ -1,7 +1,8 @@
 """Streamlit interface for the Data Cleaning Agent."""
 
+import json
 import os
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 import altair as alt
@@ -11,17 +12,21 @@ from dotenv import load_dotenv
 from langchain_openai import ChatOpenAI
 
 from data_cleaning_agent import LightweightDataCleaningAgent
-from data_cleaning_agent.utils import KNOWN_RANGES, known_field_ranges, quality_issues, quality_metrics
+from data_cleaning_agent.utils import KNOWN_RANGES, known_field_ranges, output_paths, quality_issues, quality_metrics
 
 load_dotenv()
 
 OUTLIER_OPTIONS = {"Nothing": "nothing", "Set as NA": "set_na", "Winsorize at 95%": "winsorize"}
 RANGE_OPTIONS = {f"{name} ({low:g} to {high:g})": (low, high) for name, (low, high) in KNOWN_RANGES.items()}
 NO_RANGE = "No range"
-# Copies of uploaded files, so they can be opened again without browsing. The originals are
-# never touched. Set RECENT_FILES_DIR to an empty value to turn this off (the Dockerfile does).
+# Recent files: uploads are kept as copies in RECENT_DIR (the browser never says where a file
+# lives); files opened by path are remembered by their path. recent.json lists both.
+# Set RECENT_FILES_DIR to an empty value to turn this off (the Dockerfile does).
 RECENT_DIR = os.getenv("RECENT_FILES_DIR", "recent_files")
 RECENT_LIMIT = 5
+# Opening a file by its path, and saving the cleaned data next to it, only make sense when
+# the app runs on your own computer; the Dockerfile sets ALLOW_FILE_PATHS=0.
+ALLOW_FILE_PATHS = os.getenv("ALLOW_FILE_PATHS", "1") == "1"
 METRIC_LABELS = {
     "rows": "Rows", "columns": "Columns", "blank_cells": "Blank cells",
     "duplicate_rows": "Duplicate rows", "outliers": "Outliers (1.5 × IQR)",
@@ -100,37 +105,86 @@ with st.sidebar:
     )
     clean_clicked = st.button("Clean data", type="primary", use_container_width=True)
 
-# Upload, or pick a recent file; clear old results when a different file comes in
+# Upload, open by path, or pick a recent file; clear old results when a different file comes in
+def load_recent():
+    index = Path(RECENT_DIR) / "recent.json"
+    if index.exists():
+        try:
+            return json.loads(index.read_text())
+        except ValueError:
+            return []
+    # Before recent.json existed, uploads were only kept as copies.
+    copies = sorted(Path(RECENT_DIR).glob("*.csv"), key=lambda f: f.stat().st_mtime, reverse=True)
+    return [{"path": str(f), "original": False,
+             "opened": datetime.fromtimestamp(f.stat().st_mtime).strftime("%b %d, %H:%M")} for f in copies]
+
+
+def remember(path, original):
+    if not RECENT_DIR:
+        return
+    Path(RECENT_DIR).mkdir(exist_ok=True)
+    entries = [e for e in load_recent() if e["path"] != str(path)]
+    entries.insert(0, {"path": str(path), "original": original, "opened": datetime.now().strftime("%b %d, %H:%M")})
+    (Path(RECENT_DIR) / "recent.json").write_text(json.dumps(entries[:RECENT_LIMIT], indent=1))
+
+
+def open_path(path, original):
+    st.session_state.picked = {"path": str(path), "original": original}
+    st.session_state.uploader_key += 1  # empties the uploader, so the pick is used
+    if original:
+        remember(path, True)
+    st.rerun()
+
+
 st.session_state.setdefault("uploader_key", 0)
 uploaded_file = st.file_uploader("Upload CSV file", type=["csv"], key=f"uploader_{st.session_state.uploader_key}")
 if uploaded_file:
-    st.session_state.pop("recent_pick", None)
+    st.session_state.pop("picked", None)
     file_key = (uploaded_file.name, uploaded_file.size)
     if RECENT_DIR and st.session_state.get("saved_key") != file_key:
         Path(RECENT_DIR).mkdir(exist_ok=True)
-        (Path(RECENT_DIR) / Path(uploaded_file.name).name).write_bytes(uploaded_file.getvalue())
+        copy = Path(RECENT_DIR) / Path(uploaded_file.name).name
+        copy.write_bytes(uploaded_file.getvalue())
+        remember(copy, False)
         st.session_state.saved_key = file_key
 
-if RECENT_DIR and Path(RECENT_DIR).is_dir():
-    recent = sorted(Path(RECENT_DIR).glob("*.csv"), key=lambda f: f.stat().st_mtime, reverse=True)[:RECENT_LIMIT]
+if ALLOW_FILE_PATHS:
+    path_col, button_col = st.columns([5, 1], vertical_alignment="bottom")
+    typed = path_col.text_input(
+        "Or open a CSV by its path on this computer",
+        placeholder="/Users/you/data/survey.csv",
+        help="Opened this way, the cleaned data can be saved next to the original file.",
+    )
+    if button_col.button("Open", use_container_width=True) and typed.strip():
+        path = Path(typed.strip().strip("'\"")).expanduser()
+        if path.is_file() and path.suffix.lower() == ".csv":
+            open_path(path, True)
+        else:
+            st.error(f"No CSV file at {path}.")
+
+if RECENT_DIR:
+    recent = [e for e in load_recent() if Path(e["path"]).exists()][:RECENT_LIMIT]
     if recent:
         with st.container(border=True):
             st.markdown("**Recent files**")
-            for f in recent:
-                opened = datetime.fromtimestamp(f.stat().st_mtime).strftime("%b %d, %H:%M")
-                if st.button(f"{f.name} · {opened}", key=f"recent_{f.name}"):
-                    st.session_state.recent_pick = str(f)
-                    st.session_state.uploader_key += 1  # empties the uploader, so the pick is used
-                    st.rerun()
+            for e in recent:
+                where = e["path"] if e["original"] else "copy of an upload"
+                if st.button(f"{Path(e['path']).name} · {e['opened']}", key=f"recent_{e['path']}", help=where):
+                    open_path(Path(e["path"]), e["original"])
 
-source = uploaded_file
-if not uploaded_file and st.session_state.get("recent_pick") and Path(st.session_state.recent_pick).exists():
-    pick = Path(st.session_state.recent_pick)
+picked = st.session_state.get("picked")
+source, original_path = uploaded_file, None
+if not uploaded_file and picked and Path(picked["path"]).exists():
+    pick = Path(picked["path"])
     source = str(pick)
-    file_key = ("recent", pick.name, pick.stat().st_mtime)
-    st.caption(f"Opened from recent files: {pick.name}")
+    file_key = ("path", str(pick), pick.stat().st_mtime)
+    if picked["original"]:
+        original_path = pick
+        st.caption(f"Opened: {pick}")
+    else:
+        st.caption(f"Opened from recent files (a copy of an upload): {pick.name}")
 if source is None:
-    st.info("Upload a CSV file, or pick a recent one, to start.")
+    st.info("Upload a CSV file, open one by its path, or pick a recent one, to start.")
     st.stop()
 
 if st.session_state.get("file_key") != file_key:
@@ -210,6 +264,26 @@ st.caption(
     f"Results for: Fill missing values {'checked' if agent.response['fill_missing'] else 'unchecked'} · "
     f"Outliers: {settings_used[agent.response['outlier_action']]} · Known ranges: {ranges_used}"
 )
+
+if original_path:
+    # Save next to the original; never over it. Ask before replacing an earlier output.
+    target, versioned = output_paths(original_path, date.today())
+
+    def save(path):
+        if path.resolve() != original_path.resolve():
+            df_cleaned.to_csv(path, index=False)
+            st.success(f"Saved {path}")
+
+    if not target.exists():
+        if st.button(f"Save as {target.name} next to the original", type="primary"):
+            save(target)
+    else:
+        st.warning(f"{target.name} already exists next to the original. Replace it, or save a new version?")
+        replace_col, version_col = st.columns(2)
+        if replace_col.button(f"Replace {target.name}"):
+            save(target)
+        if version_col.button(f"Save as {versioned.name}", type="primary"):
+            save(versioned)
 
 overview_tab, data_tab, report_tab, code_tab = st.tabs(["Overview", "Cleaned data", "Report", "Code"])
 report = agent.get_cleaning_report()
