@@ -35,7 +35,7 @@ create code → execute → validate → end   (when the checks pass, or after 3
                  └── fix ←──┘
 ```
 
-1. **Create:** the LLM gets a summary of the data (column types and missing percentages) and a numbered list of cleaning steps, built from the two settings. It writes a `data_cleaner()` function.
+1. **Create:** the LLM gets a summary of the data (column types and missing percentages) and a numbered list of cleaning steps, built from the two settings. The outlier bounds and caps are computed in Python and written into those steps, so the LLM only has to apply them. It writes a `data_cleaner()` function.
 2. **Execute:** the function runs on the data.
 3. **Validate:** plain pandas checks compare the output with the input and the settings.
 4. **Fix:** on an error or a failed check, the LLM gets its code and the message, and tries again (up to 3 times).
