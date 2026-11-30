@@ -343,10 +343,12 @@ with changes_tab:
         st.write("No cell changed.")
     else:
         counts = cells["column"].value_counts().rename_axis("column").reset_index(name="cells")
+        most = int(counts["cells"].max())
+        ticks = list(range(0, most + 1, max(1, -(-most // 8))))  # whole numbers only, at most about 8
         st.markdown("**Changed cells per column**")
         st.altair_chart(
             alt.Chart(counts).mark_bar(color="#2A78D6", cornerRadiusEnd=4).encode(
-                x=alt.X("cells:Q", title="Cells changed", axis=alt.Axis(format="d", tickMinStep=1)),
+                x=alt.X("cells:Q", title="Cells changed", axis=alt.Axis(format="d", values=ticks)),
                 y=alt.Y("column:N", sort="-x", title=None),
                 tooltip=["column", "cells"],
             ).properties(height=40 * len(counts) + 60),
