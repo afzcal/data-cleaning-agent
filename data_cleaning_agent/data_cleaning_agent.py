@@ -210,6 +210,13 @@ class LightweightDataCleaningAgent:
         if self.response:
             return self.response.get("data_cleaner_error")
 
+    def get_cleaning_steps(self):
+        """
+        Retrieves the numbered cleaning steps the agent was given.
+        """
+        if self.response:
+            return self.response.get("cleaning_steps")
+
     def get_data_cleaner_function(self):
         """
         Retrieves the agent's cleaning function code.
@@ -275,6 +282,7 @@ def make_lightweight_data_cleaning_agent(
         fill_missing: bool
         outlier_action: str
         known_ranges: dict
+        cleaning_steps: str
 
     
     def create_data_cleaner_code(state: GraphState):
@@ -316,17 +324,19 @@ def make_lightweight_data_cleaning_agent(
         )
 
         data_cleaning_agent = data_cleaning_prompt | model | PythonOutputParser()
-        
+
+        # Built once and kept in state, so every retry gets the same steps.
+        cleaning_steps = build_cleaning_steps(
+            state.get("fill_missing", False),
+            state.get("outlier_action", "nothing"),
+            outlier_bounds(df, skip=state.get("known_ranges") or {}),
+            state.get("known_ranges"),
+        )
         response = data_cleaning_agent.invoke({
             "user_instructions": state.get("user_instructions") or "Follow the basic cleaning steps.",
             "all_datasets_summary": dataset_summary,
             "function_name": function_name,
-            "cleaning_steps": build_cleaning_steps(
-                state.get("fill_missing", False),
-                state.get("outlier_action", "nothing"),
-                outlier_bounds(df, skip=state.get("known_ranges") or {}),
-                state.get("known_ranges"),
-            ),
+            "cleaning_steps": cleaning_steps,
         })
         
         # Simple logging if enabled
@@ -338,6 +348,7 @@ def make_lightweight_data_cleaning_agent(
             logger.info(f"Code saved to: {file_path}")
    
         return {
+            "cleaning_steps": cleaning_steps,
             "data_cleaner_function": response,
             "data_cleaner_function_path": file_path,
             "data_cleaner_function_name": function_name,
@@ -364,7 +375,10 @@ def make_lightweight_data_cleaning_agent(
         You are a Data Cleaning Agent. Fix the broken {function_name}() function.
         
         Return Python code in ```python``` format with the corrected function definition.
-        
+
+        Keep following all of these cleaning steps:
+        {cleaning_steps}
+
         Broken code: 
         {code_snippet}
 
@@ -379,6 +393,10 @@ def make_lightweight_data_cleaning_agent(
             llm=model,  
             prompt_template=data_cleaner_prompt,
             function_name=state.get("data_cleaner_function_name"),
+            cleaning_steps=state.get("cleaning_steps", "") + (
+                f"\n\nUser instructions (the steps above win if they conflict): {state['user_instructions']}"
+                if state.get("user_instructions") else ""
+            ),
         )
 
     def validate_cleaned_data(state: GraphState):

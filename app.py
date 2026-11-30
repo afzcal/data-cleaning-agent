@@ -363,5 +363,8 @@ with report_tab:
         st.altair_chart(before_after_boxplot(df_raw[picked], df_cleaned[picked]), use_container_width=True)
 
 with code_tab:
+    st.markdown("**Steps the agent was given**")
+    st.code(agent.get_cleaning_steps() or "", language=None, wrap_lines=True)
+    st.markdown("**The code it wrote**")
     st.code(agent.get_data_cleaner_function() or "", language="python")
     st.caption(f"Retries used: {agent.response['retry_count']} of {agent.response['max_retries']}.")

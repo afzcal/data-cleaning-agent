@@ -108,7 +108,8 @@ def execute_agent_code(state, data_key, code_snippet_key, result_key, error_key,
     return {result_key: result, error_key: agent_error}
 
 
-def fix_agent_code(state, code_snippet_key, error_key, llm, prompt_template, function_name, retry_count_key="retry_count"):
+def fix_agent_code(state, code_snippet_key, error_key, llm, prompt_template, function_name, retry_count_key="retry_count",
+                   cleaning_steps=""):
     """
     Fix errors in the generated agent code using the LLM.
     
@@ -128,6 +129,9 @@ def fix_agent_code(state, code_snippet_key, error_key, llm, prompt_template, fun
         Name of the function being fixed.
     retry_count_key : str, optional
         Key in state for tracking retry count. Defaults to "retry_count".
+    cleaning_steps : str, optional
+        The steps the code was written from, for a {cleaning_steps} placeholder, so a fix
+        can't quietly drop one.
     
     Returns
     -------
@@ -145,6 +149,7 @@ def fix_agent_code(state, code_snippet_key, error_key, llm, prompt_template, fun
         code_snippet=code_snippet,
         error=error_message,
         function_name=function_name,
+        cleaning_steps=cleaning_steps,
     )
     
     # Get fixed code from LLM
