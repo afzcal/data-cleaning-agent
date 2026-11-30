@@ -19,6 +19,7 @@ from .utils import (
     outlier_bounds,
     text_number_columns,
     date_columns,
+    PERCENT_STEP,
 )
 
 # Setup
@@ -70,7 +71,8 @@ def build_cleaning_steps(fill_missing: bool, outlier_action: str, bounds: dict =
         *([
             "Convert these text columns to numbers: remove the listed characters and spaces, then use "
             "pd.to_numeric(errors=\"coerce\"); a value that still won't convert becomes blank: "
-            + ", ".join(f"{col} (remove {', '.join(chr(34) + c + chr(34) for c in info['strip'])})"
+            + ", ".join(f"{col} (remove {', '.join(chr(34) + c + chr(34) for c in info['strip'])}"
+                        + (f", {PERCENT_STEP}" if "%" in info["strip"] else "") + ")"
                         for col, info in text_numbers.items()) + "."
         ] if text_numbers else []),
         *([

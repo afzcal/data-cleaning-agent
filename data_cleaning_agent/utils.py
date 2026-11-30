@@ -204,11 +204,18 @@ def _text_columns(df: pd.DataFrame):
 
 
 def to_number(series: pd.Series) -> pd.Series:
-    """Numbers from text like "$52,000" or "10%" (blank where it won't convert)."""
+    """
+    Numbers from text like "$52,000" or "10%" (blank where it won't convert). A column with
+    a percent sign holds percentages, which become proportions: "10%" is 0.1.
+    """
     if pd.api.types.is_numeric_dtype(series):
         return pd.to_numeric(series, errors="coerce").astype("float64")
-    text = series.astype("string").str.replace(TEXT_NUMBER_JUNK, "", regex=True)
-    return pd.to_numeric(text, errors="coerce").astype("float64")
+    text = series.astype("string")
+    numbers = pd.to_numeric(text.str.replace(TEXT_NUMBER_JUNK, "", regex=True), errors="coerce").astype("float64")
+    return numbers / 100 if text.str.contains("%", regex=False).any() else numbers
+
+
+PERCENT_STEP = "then divide by 100: 10% becomes 0.1"
 
 
 def text_number_columns(df: pd.DataFrame) -> dict:
@@ -320,6 +327,8 @@ def check_cleaned_data(raw: pd.DataFrame, cleaned: pd.DataFrame, fill_missing: b
         converted[col] = to_number(raw[col])
         remove = ", ".join(f'"{c}"' for c in info["strip"])
         how = f"remove {remove} (str.replace with regex=False) and use pd.to_numeric(errors='coerce')"
+        if "%" in info["strip"]:
+            how += f", {PERCENT_STEP}"
         if col not in cleaned.columns:
             if converted[col].isna().mean() <= 0.4:
                 failures.append(f"Column '{col}' was removed, but it holds numbers stored as text; convert it instead: {how}.")
@@ -575,7 +584,8 @@ def quality_issues(df: pd.DataFrame, known_ranges: dict = None) -> list:
         return f"; {shown} won't convert and will be blank" if bad else ""
 
     for col, info in text_number_columns(df).items():
-        issues.append(f'{col}: numbers stored as text (for example "{df[col].dropna().iloc[0]}"), to be converted'
+        kind, to = ("percentages", " to proportions (10% becomes 0.1)") if "%" in info["strip"] else ("numbers", "")
+        issues.append(f'{col}: {kind} stored as text (for example "{df[col].dropna().iloc[0]}"), to be converted{to}'
                       + wont_convert(info["unconvertible"]))
     for col, fmt in date_columns(df).items():
         values = df[col].dropna().astype(str).str.strip()

@@ -8,6 +8,7 @@ from data_cleaning_agent.utils import (
     date_columns,
     quality_issues,
     text_number_columns,
+    to_number,
 )
 
 RAW = pd.read_csv("data/messy_types.csv")
@@ -16,7 +17,7 @@ RAW = pd.read_csv("data/messy_types.csv")
 def converted(raw=RAW):
     out = raw.copy()
     out["salary"] = pd.to_numeric(out["salary"].str.replace(r"[\s,$]", "", regex=True), errors="coerce")
-    out["discount"] = pd.to_numeric(out["discount"].str.replace(r"[\s%]", "", regex=True), errors="coerce")
+    out["discount"] = pd.to_numeric(out["discount"].str.replace(r"[\s%]", "", regex=True), errors="coerce") / 100
     out["joined"] = pd.to_datetime(out["joined"], format="%Y-%m-%d", errors="coerce")
     return out
 
@@ -49,6 +50,16 @@ def test_check_converted_columns_hold_the_numbers_and_dates():
     assert any("Column 'salary'" in f for f in check_cleaned_data(RAW, wrong, False, "nothing"))
 
 
+def test_percentages_become_proportions():
+    assert to_number(pd.Series(["10%", "15%", None])).tolist()[:2] == [0.1, 0.15]
+    assert to_number(pd.Series(["$52,000", "$61,500"])).tolist() == [52000.0, 61500.0]
+
+
+def test_check_wants_percentages_as_proportions():
+    as_percent = converted().assign(discount=lambda d: d["discount"] * 100)
+    assert any("Column 'discount'" in f for f in check_cleaned_data(RAW, as_percent, False, "nothing"))
+
+
 def test_check_rejects_blanking_values_that_convert():
     blanked = converted().assign(salary=np.nan)
     assert any("Column 'salary'" in f for f in check_cleaned_data(RAW, blanked, False, "nothing"))
@@ -57,7 +68,7 @@ def test_check_rejects_blanking_values_that_convert():
 def test_steps_name_the_columns_and_the_conversion():
     steps = build_cleaning_steps(False, "nothing", text_numbers=text_number_columns(RAW), dates=date_columns(RAW))
     assert 'salary (remove "$", ",")' in steps
-    assert 'discount (remove "%")' in steps
+    assert 'discount (remove "%", then divide by 100: 10% becomes 0.1)' in steps
     assert 'joined: format "%Y-%m-%d"' in steps
     assert steps.splitlines()[0].startswith("1. Before changing anything, find the whole-number columns")
 
@@ -65,6 +76,7 @@ def test_steps_name_the_columns_and_the_conversion():
 def test_issues_mention_text_numbers_and_dates():
     issues = quality_issues(RAW)
     assert 'salary: numbers stored as text (for example "$52,000"), to be converted' in issues
+    assert 'discount: percentages stored as text (for example "10%"), to be converted to proportions (10% becomes 0.1)' in issues
     assert 'joined: dates stored as text (for example "2024-01-15"), to be converted' in issues
 
 
@@ -77,7 +89,7 @@ def data_cleaner(data_raw):
     import pandas as pd
     df = data_raw.copy()
     df["salary"] = pd.to_numeric(df["salary"].str.replace(r"[\\s,$]", "", regex=True), errors="coerce")
-    df["discount"] = pd.to_numeric(df["discount"].str.replace(r"[\\s%]", "", regex=True), errors="coerce")
+    df["discount"] = pd.to_numeric(df["discount"].str.replace(r"[\\s%]", "", regex=True), errors="coerce") / 100
     df["joined"] = pd.to_datetime(df["joined"], format="%Y-%m-%d", errors="coerce")
     return df
 ```'''

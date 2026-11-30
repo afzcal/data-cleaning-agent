@@ -43,7 +43,7 @@ def test_text_number_columns_skip_commas_that_are_not_thousands_separators():
 
 def test_check_fails_when_a_column_to_convert_is_dropped():
     converted = MESSY.copy()
-    converted["discount"] = pd.to_numeric(converted["discount"].str.rstrip("%"), errors="coerce")
+    converted["discount"] = pd.to_numeric(converted["discount"].str.rstrip("%"), errors="coerce") / 100
     converted["joined"] = pd.to_datetime(converted["joined"], format="%Y-%m-%d", errors="coerce")
     failures = check_cleaned_data(MESSY, converted.drop(columns=["salary"]), False, "nothing")
     assert any("Column 'salary' was removed" in f for f in failures)
