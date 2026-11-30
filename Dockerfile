@@ -23,4 +23,5 @@ EXPOSE 8501
 
 # The OpenAI key is passed in at run time (docker run --env-file .env), never baked in.
 # PORT lets a host such as Render pick the port; locally it defaults to 8501.
-CMD ["sh", "-c", "streamlit run app.py --server.address=0.0.0.0 --server.port=${PORT:-8501}"]
+# exec makes Streamlit the main process (PID 1), so it gets the stop signal from docker stop.
+CMD ["sh", "-c", "exec streamlit run app.py --server.address=0.0.0.0 --server.port=${PORT:-8501}"]
