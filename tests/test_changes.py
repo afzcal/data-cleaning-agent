@@ -67,3 +67,8 @@ def test_index_survives_the_dict_round_trip():
 def test_steps_keep_the_row_index():
     for action in OUTLIER_ACTIONS:
         assert "reset_index()" in build_cleaning_steps(False, action)
+
+
+def test_changes_show_filled_means_rounded():
+    cleaned = RAW.assign(age=[28.0, 91.1470588235294, 45.0, 200.0])
+    assert changed_cells(RAW, cleaned) == {(1, "age", "blank", "91.1471")}

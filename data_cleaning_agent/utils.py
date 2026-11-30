@@ -489,11 +489,11 @@ def cleaning_report(raw: pd.DataFrame, cleaned: pd.DataFrame, outlier_action: st
 
 
 def _show(value) -> str:
-    """A cell value as plain text for the changes table: "blank", or 200 rather than 200.0."""
+    """A cell value as plain text for the changes table: "blank", 200 rather than 200.0, at most 4 decimals."""
     if pd.isna(value):
         return "blank"
-    if isinstance(value, (float, np.floating)) and float(value).is_integer():
-        return str(int(value))
+    if isinstance(value, (float, np.floating)):
+        return f"{float(value):.4f}".rstrip("0").rstrip(".")
     return str(value)
 
 
