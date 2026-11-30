@@ -73,7 +73,8 @@ def build_cleaning_steps(fill_missing: bool, outlier_action: str, bounds: dict =
         missing,
         "Whole-number columns from step 1 must hold only whole numbers: round any value you set in them.",
         "Start from data_raw.copy() and assign results back (for example df[col] = df[col].fillna(value)); "
-        "never use inplace=True. Keep column names as they are; rename nothing.",
+        "never use inplace=True. Keep column names as they are; rename nothing. Keep the original row "
+        "index; never call reset_index().",
     ]
     return "\n".join(f"{i}. {step}" for i, step in enumerate(steps, start=1))
 

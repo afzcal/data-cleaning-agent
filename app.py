@@ -37,6 +37,7 @@ CHECK_RULES = [
     "Blanks handled as set: kept, or filled with <column>_missing flags",
     "Outliers handled as set",
     "No values outside the known ranges",
+    "Rows keep their original index",
 ]
 # Before / after colors: series 2 and 1 of the Berkeley palette; they pass the
 # colorblind and contrast checks on light and dark backgrounds.
@@ -288,7 +289,9 @@ if original_path:
         if version_col.button(f"Save as {versioned.name}", type="primary"):
             save(versioned)
 
-overview_tab, data_tab, report_tab, code_tab = st.tabs(["Overview", "Cleaned data", "Report", "Code"])
+overview_tab, data_tab, changes_tab, report_tab, code_tab = st.tabs(
+    ["Overview", "Cleaned data", "What changed", "Report", "Code"]
+)
 report = agent.get_cleaning_report()
 
 with overview_tab:
@@ -323,6 +326,36 @@ with data_tab:
         file_name="cleaned_data.csv",
         mime="text/csv",
     )
+
+with changes_tab:
+    changes = report["changes"]
+    cells, rows_removed = changes["cells_changed"], changes["rows_removed"]
+    st.write(
+        f"Rows removed: {len(rows_removed)} · Columns removed: {len(changes['columns_removed'])} · "
+        f"Cells changed: {len(cells)}"
+    )
+    if changes["columns_removed"]:
+        st.caption("Columns removed: " + ", ".join(map(str, changes["columns_removed"])))
+    if changes["columns_added"]:
+        st.caption("Columns added: " + ", ".join(map(str, changes["columns_added"])))
+    if cells.empty:
+        st.write("No cell changed.")
+    else:
+        counts = cells["column"].value_counts().rename_axis("column").reset_index(name="cells")
+        st.markdown("**Changed cells per column**")
+        st.altair_chart(
+            alt.Chart(counts).mark_bar(color="#2A78D6", cornerRadiusEnd=4).encode(
+                x=alt.X("cells:Q", title="Cells changed", axis=alt.Axis(format="d", tickMinStep=1)),
+                y=alt.Y("column:N", sort="-x", title=None),
+                tooltip=["column", "cells"],
+            ).properties(height=40 * len(counts) + 60),
+            use_container_width=True,
+        )
+        st.markdown("**Changed cells** (row is the row's position in the uploaded file, starting at 0)")
+        st.dataframe(cells, hide_index=True)
+    if not rows_removed.empty:
+        with st.expander(f"Rows removed ({len(rows_removed)})"):
+            st.dataframe(rows_removed)
 
 with report_tab:
     st.markdown("**Checks**")

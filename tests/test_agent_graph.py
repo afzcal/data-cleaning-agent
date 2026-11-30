@@ -74,3 +74,11 @@ def test_cleaning_steps_are_kept_in_the_response():
     agent = run_agent([UNCHANGED])
     steps = agent.get_cleaning_steps()
     assert steps.startswith("1. ") and "Remove duplicate rows" in steps
+
+
+def test_what_changed_matches_rows_through_the_graph():
+    agent = run_agent([DROP_MOSTLY_BLANK_ROWS])
+    assert agent.get_data_cleaned().index.tolist() == [0, 2, 3]
+    changes = agent.get_cleaning_report()["changes"]
+    assert changes["rows_removed"].index.tolist() == [1]
+    assert changes["cells_changed"].empty

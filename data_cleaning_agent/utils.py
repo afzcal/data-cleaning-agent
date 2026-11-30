@@ -6,6 +6,7 @@ import logging
 from collections import Counter
 from datetime import date
 from pathlib import Path
+import numpy as np
 import pandas as pd
 from langchain_core.output_parsers import BaseOutputParser
 
@@ -250,6 +251,9 @@ def check_cleaned_data(raw: pd.DataFrame, cleaned: pd.DataFrame, fill_missing: b
             low, high = known_ranges[col]
             failures.append(f"Column '{col}' still has values outside {low:g} to {high:g}; set them to NA (np.nan).")
 
+    if cleaned.index.has_duplicates or not cleaned.index.isin(raw.index).all():
+        failures.append("Keep the original row index; don't reset or renumber it (never call reset_index()).")
+
     mostly_blank = int((cleaned.isna().sum(axis=1) > cleaned.shape[1] / 2).sum())
     if mostly_blank:
         failures.append(f"{mostly_blank} row(s) still have more than half their fields blank; remove those rows.")
@@ -396,9 +400,46 @@ def cleaning_report(raw: pd.DataFrame, cleaned: pd.DataFrame, outlier_action: st
     return {
         "rows_before": len(raw),
         "rows_after": len(cleaned),
+        "changes": cleaning_changes(raw, cleaned),
         "columns": pd.DataFrame(columns),
         "ranges": pd.DataFrame(ranges, columns=RANGE_REPORT_COLUMNS),
         "outliers": pd.DataFrame(outliers, columns=OUTLIER_REPORT_COLUMNS),
+    }
+
+
+def _show(value) -> str:
+    """A cell value as plain text for the changes table: "blank", or 200 rather than 200.0."""
+    if pd.isna(value):
+        return "blank"
+    if isinstance(value, (float, np.floating)) and float(value).is_integer():
+        return str(int(value))
+    return str(value)
+
+
+def cleaning_changes(raw: pd.DataFrame, cleaned: pd.DataFrame) -> dict:
+    """
+    Every change the cleaning made, matched by row index (the generated code keeps it):
+    the rows and columns removed, the columns added, and each changed cell with its value
+    before and after. A cell that only changed type (28.0 to 28, NaN to <NA>) doesn't count.
+    """
+    rows = raw.index.intersection(cleaned.index)
+    kept = [c for c in raw.columns if c in cleaned.columns]
+    cells = []
+    for col in kept:
+        before, after = raw.loc[rows, col], cleaned.loc[rows, col]
+        before_num = pd.to_numeric(before, errors="coerce").astype("float64")
+        after_num = pd.to_numeric(after, errors="coerce").astype("float64")
+        same_number = before_num.notna() & after_num.notna() & np.isclose(before_num, after_num)
+        same_text = before.astype(str) == after.astype(str)
+        both_blank, one_blank = before.isna() & after.isna(), before.isna() ^ after.isna()
+        changed = ~both_blank & (one_blank | ~(same_text | same_number))
+        for row in changed.index[changed.to_numpy()]:
+            cells.append({"row": row, "column": col, "before": _show(before[row]), "after": _show(after[row])})
+    return {
+        "rows_removed": raw.loc[~raw.index.isin(cleaned.index)],
+        "columns_removed": [c for c in raw.columns if c not in cleaned.columns],
+        "columns_added": [c for c in cleaned.columns if c not in raw.columns],
+        "cells_changed": pd.DataFrame(cells, columns=["row", "column", "before", "after"]),
     }
 
 
