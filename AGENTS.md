@@ -13,7 +13,7 @@ A LangGraph agent that has an LLM write a pandas `data_cleaner()` function to cl
 ## Where things live
 
 - `data_cleaning_agent/data_cleaning_agent.py`: the agent, its graph (create, execute, validate, fix), and `build_cleaning_steps`, which writes the prompt's numbered steps
-- `data_cleaning_agent/utils.py`: the checks (`check_cleaned_data`), the numbers the prompt hands the LLM (`outlier_bounds`, `KNOWN_RANGES`, `text_number_columns`, `date_columns`), the report and What changed tables, and code execution
+- `data_cleaning_agent/utils.py`: the checks (`check_cleaned_data`), the numbers the prompt hands the LLM (`outlier_bounds`, worked out on `with_conversions` of the input; `KNOWN_RANGES`, `text_number_columns`, `date_columns`), the report and What changed tables, and code execution
 - `app.py`: the Streamlit interface
 - `tests/`: pytest tests, with fake LLMs
 - `data/`: test CSV files

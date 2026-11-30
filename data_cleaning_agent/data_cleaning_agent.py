@@ -19,6 +19,7 @@ from .utils import (
     outlier_bounds,
     text_number_columns,
     date_columns,
+    with_conversions,
     PERCENT_STEP,
 )
 
@@ -347,14 +348,16 @@ def make_lightweight_data_cleaning_agent(
 
         data_cleaning_agent = data_cleaning_prompt | model | PythonOutputParser()
 
-        # Built once and kept in state, so every retry gets the same steps.
+        # Built once and kept in state, so every retry gets the same steps. Outlier limits
+        # come from the data with its text columns converted, as the code will convert them.
+        text_numbers, dates = text_number_columns(df), date_columns(df)
         cleaning_steps = build_cleaning_steps(
             state.get("fill_missing", False),
             state.get("outlier_action", "nothing"),
-            outlier_bounds(df, skip=state.get("known_ranges") or {}),
+            outlier_bounds(with_conversions(df, text_numbers, dates), skip=state.get("known_ranges") or {}),
             state.get("known_ranges"),
-            text_number_columns(df),
-            date_columns(df),
+            text_numbers,
+            dates,
         )
         response = data_cleaning_agent.invoke({
             "user_instructions": state.get("user_instructions") or "Follow the basic cleaning steps.",

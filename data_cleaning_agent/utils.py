@@ -257,6 +257,22 @@ def date_columns(df: pd.DataFrame) -> dict:
     return found
 
 
+def with_conversions(df: pd.DataFrame, text_numbers: dict = None, dates: dict = None) -> pd.DataFrame:
+    """
+    A copy of df with its numbers and dates stored as text converted, the way the cleaning
+    steps convert them, so outliers are worked out on the values the cleaned data will hold.
+    `text_numbers` and `dates` are text_number_columns() and date_columns() of df, if known.
+    """
+    text_numbers = text_number_columns(df) if text_numbers is None else text_numbers
+    dates = date_columns(df) if dates is None else dates
+    out = df.copy()
+    for col in text_numbers:
+        out[col] = to_number(df[col])
+    for col, fmt in dates.items():
+        out[col] = pd.to_datetime(df[col], format=fmt, errors="coerce")
+    return out
+
+
 def whole_number_columns(df: pd.DataFrame) -> list:
     """Numeric (not True/False) columns whose non-blank values are all whole numbers."""
     columns = []
@@ -321,10 +337,11 @@ def check_cleaned_data(raw: pd.DataFrame, cleaned: pd.DataFrame, fill_missing: b
 
     rows = raw.index.intersection(cleaned.index)
     text_numbers, dates = text_number_columns(raw), date_columns(raw)
-    # The input as it is after the conversions, for counting the rows that may go.
-    converted = raw.copy()
+    # The input as it is after the conversions: what the converted columns should hold, and
+    # what the rows that may go and the outliers are worked out on.
+    converted = with_conversions(raw, text_numbers, dates)
+    bounds = outlier_bounds(converted, skip=known_ranges)
     for col, info in text_numbers.items():
-        converted[col] = to_number(raw[col])
         remove = ", ".join(f'"{c}"' for c in info["strip"])
         how = f"remove {remove} (str.replace with regex=False) and use pd.to_numeric(errors='coerce')"
         if "%" in info["strip"]:
@@ -334,6 +351,12 @@ def check_cleaned_data(raw: pd.DataFrame, cleaned: pd.DataFrame, fill_missing: b
                 failures.append(f"Column '{col}' was removed, but it holds numbers stored as text; convert it instead: {how}.")
             continue
         expected, actual = converted.loc[rows, col], cleaned.loc[rows, col]
+        if outlier_action != "nothing" and col in bounds:
+            # Values beyond the outlier limits are the outlier step's to change; its check covers them.
+            b = bounds[col]
+            low, high = (b["lower"], b["upper"]) if outlier_action == "set_na" else (b["cap_low"], b["cap_high"])
+            treated = ((expected < low) if low is not None else False) | ((expected > high) if high is not None else False)
+            expected, actual = expected[~treated], actual[~treated]
         both = expected.notna() & actual.notna()
         numeric = pd.api.types.is_numeric_dtype(actual)
         if (not numeric
@@ -341,7 +364,6 @@ def check_cleaned_data(raw: pd.DataFrame, cleaned: pd.DataFrame, fill_missing: b
                 or (not fill_missing and (expected.notna() & actual.isna()).any())):
             failures.append(f"Column '{col}' should hold the numbers in its text: {how}, keeping every value that converts.")
     for col, fmt in dates.items():
-        converted[col] = pd.to_datetime(raw[col], format=fmt, errors="coerce")
         how = f"use pd.to_datetime(df['{col}'], format=\"{fmt}\", errors='coerce')"
         if col not in cleaned.columns:
             if converted[col].isna().mean() <= 0.4:
@@ -403,15 +425,14 @@ def check_cleaned_data(raw: pd.DataFrame, cleaned: pd.DataFrame, fill_missing: b
 
     # Every number left must come from the input, apart from winsorizing caps and,
     # when blanks are filled, one fill value per column.
-    bounds = outlier_bounds(raw, skip=known_ranges)
-    for col in raw.select_dtypes("number").columns:
+    for col in converted.select_dtypes("number").columns:
         if col not in cleaned.columns:
             continue
         after = pd.to_numeric(cleaned[col], errors="coerce").dropna().astype("float64")
         if outlier_action == "winsorize" and col in bounds:
             caps = [c for c in (bounds[col]["cap_low"], bounds[col]["cap_high"]) if c is not None]
             after = after[[not any(math.isclose(v, c) for c in caps) for v in after]]
-        before = pd.to_numeric(raw[col], errors="coerce").dropna().astype("float64")
+        before = pd.to_numeric(converted[col], errors="coerce").dropna().astype("float64")
         new_values = Counter(after.round(9)) - Counter(before.round(9))
         if len(new_values) > (1 if fill_missing else 0):
             failures.append(
@@ -421,7 +442,7 @@ def check_cleaned_data(raw: pd.DataFrame, cleaned: pd.DataFrame, fill_missing: b
             )
 
     if outlier_action in ("set_na", "winsorize"):
-        for col, b in outlier_bounds(raw, skip=known_ranges).items():
+        for col, b in bounds.items():
             if col not in cleaned.columns:
                 continue
             values = pd.to_numeric(cleaned[col], errors="coerce")
@@ -436,7 +457,7 @@ def check_cleaned_data(raw: pd.DataFrame, cleaned: pd.DataFrame, fill_missing: b
             if outlier_action == "winsorize":
                 # Only values beyond a cap may become the cap; more values at a cap than
                 # raw values at or beyond it means something inside the caps was moved.
-                raw_values = pd.to_numeric(raw[col], errors="coerce")
+                raw_values = pd.to_numeric(converted[col], errors="coerce")
                 moved_up = high is not None and (values == high).sum() > (raw_values >= high).sum()
                 moved_down = low is not None and (values == low).sum() > (raw_values <= low).sum()
                 if moved_up or moved_down:
@@ -479,14 +500,15 @@ def cleaning_report(raw: pd.DataFrame, cleaned: pd.DataFrame, outlier_action: st
 
     winsorized = outlier_action == "winsorize"
     outliers = []
-    for col, b in outlier_bounds(raw, skip=known_ranges or {}).items():
+    converted = with_conversions(raw)
+    for col, b in outlier_bounds(converted, skip=known_ranges or {}).items():
         after = pd.to_numeric(cleaned[col], errors="coerce") if col in cleaned.columns else pd.Series(dtype=float)
         outliers.append({
             "column": col, "n_low": b["n_low"], "n_high": b["n_high"],
             "lower": b["lower"], "upper": b["upper"], "action": outlier_action,
             "cap_low": b["cap_low"] if winsorized else None,
             "cap_high": b["cap_high"] if winsorized else None,
-            "min_before": raw[col].min(), "max_before": raw[col].max(),
+            "min_before": converted[col].min(), "max_before": converted[col].max(),
             "min_after": after.min(), "max_after": after.max(),
         })
 
@@ -555,7 +577,7 @@ def quality_metrics(df: pd.DataFrame) -> dict:
         "columns": df.shape[1],
         "blank_cells": int(df.isna().sum().sum()),
         "duplicate_rows": int(df.duplicated().sum()),
-        "outliers": sum(b["n_low"] + b["n_high"] for b in outlier_bounds(df).values()),
+        "outliers": sum(b["n_low"] + b["n_high"] for b in outlier_bounds(with_conversions(df)).values()),
     }
 
 
@@ -583,11 +605,12 @@ def quality_issues(df: pd.DataFrame, known_ranges: dict = None) -> list:
         shown = ", ".join(f'"{v}"' for v in bad[:3]) + (f" and {len(bad) - 3} more" if len(bad) > 3 else "")
         return f"; {shown} won't convert and will be blank" if bad else ""
 
-    for col, info in text_number_columns(df).items():
+    text_numbers, dates = text_number_columns(df), date_columns(df)
+    for col, info in text_numbers.items():
         kind, to = ("percentages", " to proportions (10% becomes 0.1)") if "%" in info["strip"] else ("numbers", "")
         issues.append(f'{col}: {kind} stored as text (for example "{df[col].dropna().iloc[0]}"), to be converted{to}'
                       + wont_convert(info["unconvertible"]))
-    for col, fmt in date_columns(df).items():
+    for col, fmt in dates.items():
         values = df[col].dropna().astype(str).str.strip()
         bad = values[pd.to_datetime(values, format=fmt, errors="coerce").isna()].tolist()
         issues.append(f'{col}: dates stored as text (for example "{df[col].dropna().iloc[0]}"), to be converted'
@@ -602,7 +625,7 @@ def quality_issues(df: pd.DataFrame, known_ranges: dict = None) -> list:
                 f"({values}), to be set blank"
             )
 
-    for col, b in outlier_bounds(df, skip=known_ranges or {}).items():
+    for col, b in outlier_bounds(with_conversions(df, text_numbers, dates), skip=known_ranges or {}).items():
         lower, upper = f"{round(b['lower'], 2):g}", f"{round(b['upper'], 2):g}"
         if b["n_low"] and b["n_high"]:
             issues.append(f"{col}: {b['n_low']} low and {b['n_high']} high outliers (outside {lower} to {upper})")

@@ -5,8 +5,11 @@ from data_cleaning_agent.data_cleaning_agent import build_cleaning_steps
 from data_cleaning_agent.utils import (
     check_cleaned_data,
     cleaning_changes,
+    cleaning_report,
     date_columns,
+    outlier_bounds,
     quality_issues,
+    quality_metrics,
     text_number_columns,
     to_number,
 )
@@ -106,3 +109,40 @@ def test_converted_types_survive_the_graph():
     assert cleaned["salary"].dtype == "Int64" and cleaned.loc[1, "salary"] == 52000
     assert pd.api.types.is_datetime64_any_dtype(cleaned["joined"])
     assert agent.get_cleaning_report()["changes"]["cells_changed"].empty
+
+
+def with_big_salary():
+    """messy_types.csv with Cal's salary at "$900,000", a high outlier once converted."""
+    raw = RAW.copy()
+    raw.loc[2, "salary"] = "$900,000"
+    return raw
+
+
+def test_steps_give_outlier_limits_for_converted_columns():
+    from langchain_core.language_models.fake_chat_models import FakeListChatModel
+    from data_cleaning_agent import LightweightDataCleaningAgent
+
+    agent = LightweightDataCleaningAgent(model=FakeListChatModel(responses=[CONVERT_CODE] * 4))
+    agent.invoke_agent(data_raw=with_big_salary(), outlier_action="set_na", max_retries=0)
+    assert "salary: below 39550 or above 91150" in agent.get_cleaning_steps()
+
+
+def test_check_treats_outliers_in_converted_columns():
+    from data_cleaning_agent.utils import with_conversions
+
+    raw = with_big_salary()
+    untreated = converted(raw)
+    assert any("Outliers in column 'salary'" in f for f in check_cleaned_data(raw, untreated, False, "set_na"))
+    set_na = untreated.assign(salary=untreated["salary"].where(untreated["salary"] < 900000))
+    assert check_cleaned_data(raw, set_na, False, "set_na") == []
+    cap = outlier_bounds(with_conversions(raw))["salary"]["cap_high"]
+    winsorized = untreated.assign(salary=untreated["salary"].clip(upper=cap))
+    assert check_cleaned_data(raw, winsorized, False, "winsorize") == []
+
+
+def test_issues_metrics_and_report_count_outliers_in_converted_columns():
+    raw = with_big_salary()
+    assert "salary: 1 high outlier (above 91150)" in quality_issues(raw)
+    assert quality_metrics(raw)["outliers"] == 1
+    report = cleaning_report(raw, converted(raw), "set_na")
+    assert report["outliers"].set_index("column").loc["salary", "max_before"] == 900000
