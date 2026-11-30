@@ -99,9 +99,18 @@ def execute_agent_code(state, data_key, code_snippet_key, result_key, error_key,
         if not agent_function or not callable(agent_function):
             raise ValueError(f"Function '{agent_function_name}' not found in generated code.")
 
-        result = agent_function(df)
-        if isinstance(result, pd.DataFrame):
-            result = result.to_dict()
+        output = agent_function(df)
+        if isinstance(output, pd.DataFrame):
+            # The data passes between steps as a dict keyed by row label, which would keep only
+            # one of two rows that share a label, so repeated labels are caught here.
+            repeated = output.index[output.index.duplicated()].unique().tolist()
+            if repeated:
+                raise ValueError(
+                    f"rows share a row label ({', '.join(map(str, repeated[:3]))}); keep the original row "
+                    "index, and don't add or copy rows."
+                )
+            output = output.to_dict()
+        result = output
     except Exception as e:
         logger.error(f"Execution failed: {e}")
         agent_error = f"An error occurred during data cleaning: {str(e)}"

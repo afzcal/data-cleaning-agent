@@ -90,3 +90,14 @@ def test_issues_list_values_that_wont_convert():
     issues = quality_issues(raw)
     assert any(i.startswith("amount: numbers stored as text") and '"($300)" won\'t convert' in i for i in issues)
     assert any(i.startswith("day: dates stored as text") and '"15/03/2024" won\'t convert' in i for i in issues)
+
+
+def test_repeated_row_labels_are_caught_before_the_hand_off():
+    from data_cleaning_agent.utils import execute_agent_code
+
+    raw = pd.DataFrame({"age": [30, 40, 50]}, index=[1, 2, 3])
+    code = "def data_cleaner(data_raw):\n    import pandas as pd\n    return pd.concat([data_raw, data_raw.loc[[2]]])"
+    out = execute_agent_code({"data_raw": raw.to_dict(), "code": code}, "data_raw", "code", "data_cleaned", "error",
+                             "data_cleaner")
+    assert out["data_cleaned"] is None
+    assert "row label" in (out["error"] or "")
