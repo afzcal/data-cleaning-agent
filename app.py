@@ -222,7 +222,12 @@ if defaults:
             known_ranges[col] = RANGE_OPTIONS[picked]
 
 st.markdown("**Issues found**")
-issues = quality_issues(df_raw, known_ranges)
+# Worked out once per file and choice of ranges, not on every click (slow on large files).
+issues_key = (file_key, tuple(sorted(known_ranges.items())))
+if st.session_state.get("issues_key") != issues_key:
+    st.session_state.issues = quality_issues(df_raw, known_ranges)
+    st.session_state.issues_key = issues_key
+issues = st.session_state.issues
 # "\$" keeps Streamlit from reading text between two dollar signs as math.
 st.markdown("\n".join(f"- {issue}".replace("$", "\\$") for issue in issues) if issues else "No issues found.")
 
@@ -251,9 +256,13 @@ agent = st.session_state.get("agent")
 if agent is None:
     st.stop()
 
-# Results
+# Results, worked out once per run of the agent rather than on every click (slow on large files)
+if st.session_state.get("results_for") is not agent:
+    st.session_state.results = {"df_cleaned": agent.get_data_cleaned()}
+    st.session_state.results_for = agent
+results = st.session_state.results
 error = agent.get_data_cleaner_error()
-df_cleaned = agent.get_data_cleaned()
+df_cleaned = results["df_cleaned"]
 if error and df_cleaned.empty:
     st.error(f"The agent couldn't produce cleaned data after {agent.response['retry_count']} retries: {error}")
     st.stop()
@@ -294,10 +303,14 @@ if original_path:
 overview_tab, data_tab, changes_tab, report_tab, code_tab = st.tabs(
     ["Overview", "Cleaned data", "What changed", "Report", "Code"]
 )
-report = agent.get_cleaning_report()
+if "report" not in results:
+    results.update(
+        report=agent.get_cleaning_report(), before=quality_metrics(df_raw), after=quality_metrics(df_cleaned),
+        csv=df_cleaned.to_csv(index=False),
+    )
+report, before, after = results["report"], results["before"], results["after"]
 
 with overview_tab:
-    before, after = quality_metrics(df_raw), quality_metrics(df_cleaned)
     for column_ui, (key, label) in zip(st.columns(len(METRIC_LABELS)), METRIC_LABELS.items()):
         change = after[key] - before[key]
         column_ui.metric(
@@ -324,7 +337,7 @@ with data_tab:
     st.dataframe(df_cleaned, hide_index=True)
     st.download_button(
         "Download Cleaned Data",
-        data=df_cleaned.to_csv(index=False),
+        data=results["csv"],
         file_name="cleaned_data.csv",
         mime="text/csv",
     )
