@@ -38,6 +38,7 @@ CHECK_RULES = [
     "Outliers handled as set",
     "No values outside the known ranges",
     "Rows keep their original index",
+    "Numbers and dates stored as text are converted as found",
 ]
 # Before / after colors: series 2 and 1 of the Berkeley palette; they pass the
 # colorblind and contrast checks on light and dark backgrounds.
@@ -354,7 +355,7 @@ with changes_tab:
             ).properties(height=40 * len(counts) + 60),
             use_container_width=True,
         )
-        st.markdown("**Changed cells** (row is the row's position in the uploaded file, starting at 0)")
+        st.markdown("**Changed cells** (row 1 is the first row of data in the file)")
         st.dataframe(cells, hide_index=True)
     if not rows_removed.empty:
         with st.expander(f"Rows removed ({len(rows_removed)})"):

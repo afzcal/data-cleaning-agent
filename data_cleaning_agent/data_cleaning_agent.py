@@ -58,7 +58,8 @@ def build_cleaning_steps(fill_missing: bool, outlier_action: str, bounds: dict =
             "For each column that still has missing values, first add a True/False column named "
             "<column>_missing that marks them. Then fill numeric columns with the column mean "
             "(rounded to a whole number in whole-number columns), and text columns with the most "
-            "common value, or with \"Unknown\" if two or more values tie for most common."
+            "common value, or with \"Unknown\" if two or more values tie for most common, and date columns with the "
+            "median date."
         )
     else:
         missing = "Leave missing values as they are (blank / NaN). Do not fill them and do not add flag columns."
@@ -180,6 +181,10 @@ class LightweightDataCleaningAgent:
         """
         if outlier_action not in OUTLIER_ACTIONS:
             raise ValueError(f"outlier_action must be one of {OUTLIER_ACTIONS}, got {outlier_action!r}")
+        # Rows are numbered from 1 (the file's first data row), so code that resets the index to
+        # 0, 1, 2, ... is caught by the index check, and What changed can match rows reliably.
+        data_raw = data_raw.reset_index(drop=True)
+        data_raw.index += 1
         response = self._compiled_graph.invoke({
             "user_instructions": user_instructions,
             "fill_missing": fill_missing,

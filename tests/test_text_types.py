@@ -91,6 +91,6 @@ def test_converted_types_survive_the_graph():
     agent.invoke_agent(data_raw=RAW)
     assert agent.get_data_cleaner_error() is None and agent.response["retry_count"] == 0
     cleaned = agent.get_data_cleaned()
-    assert cleaned["salary"].dtype == "Int64" and cleaned.loc[0, "salary"] == 52000
+    assert cleaned["salary"].dtype == "Int64" and cleaned.loc[1, "salary"] == 52000
     assert pd.api.types.is_datetime64_any_dtype(cleaned["joined"])
     assert agent.get_cleaning_report()["changes"]["cells_changed"].empty

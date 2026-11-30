@@ -78,7 +78,7 @@ def test_cleaning_steps_are_kept_in_the_response():
 
 def test_what_changed_matches_rows_through_the_graph():
     agent = run_agent([DROP_MOSTLY_BLANK_ROWS])
-    assert agent.get_data_cleaned().index.tolist() == [0, 2, 3]
+    assert agent.get_data_cleaned().index.tolist() == [1, 3, 4]  # rows are numbered from 1
     changes = agent.get_cleaning_report()["changes"]
-    assert changes["rows_removed"].index.tolist() == [1]
+    assert changes["rows_removed"].index.tolist() == [2]
     assert changes["cells_changed"].empty
