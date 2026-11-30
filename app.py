@@ -228,7 +228,8 @@ if clean_clicked:
         st.stop()
     with st.spinner("Cleaning..."):
         try:
-            agent = LightweightDataCleaningAgent(model=ChatOpenAI(model="gpt-4o-mini", temperature=0), log=True)
+            # Hard limits, so one run can't hang or spend more than expected.
+            agent = LightweightDataCleaningAgent(model=ChatOpenAI(model="gpt-4o-mini", temperature=0, max_tokens=2000, timeout=90, max_retries=0), log=True)
             agent.invoke_agent(
                 data_raw=df_raw,
                 user_instructions=user_instructions.strip() or None,

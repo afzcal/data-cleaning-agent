@@ -74,7 +74,7 @@ import pandas as pd
 from langchain_openai import ChatOpenAI
 from data_cleaning_agent import LightweightDataCleaningAgent
 
-agent = LightweightDataCleaningAgent(model=ChatOpenAI(model="gpt-4o-mini", temperature=0))
+agent = LightweightDataCleaningAgent(model=ChatOpenAI(model="gpt-4o-mini", temperature=0, max_tokens=2000, timeout=90, max_retries=0))
 agent.invoke_agent(
     data_raw=pd.read_csv("data/missing_and_outliers.csv"),
     fill_missing=False,              # True: fill blanks and add <column>_missing flags
