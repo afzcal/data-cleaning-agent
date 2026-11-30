@@ -189,6 +189,62 @@ def values_outside_ranges(df: pd.DataFrame, known_ranges: dict) -> dict:
     return outside
 
 
+# Characters removed before reading text as a number: currency signs, thousands separators,
+# percent signs, and spaces.
+TEXT_NUMBER_JUNK = r"[\s,$€£¥%]"
+DATE_FORMATS = ["%Y-%m-%d", "%Y/%m/%d", "%m/%d/%Y", "%d/%m/%Y", "%d.%m.%Y", "%b %d, %Y", "%B %d, %Y", "%d %b %Y"]
+
+
+def _text_columns(df: pd.DataFrame):
+    """(column, its non-blank values as stripped text) for each text column that has values."""
+    for col in df.select_dtypes(include=["object", "string"]).columns:
+        values = df[col].dropna().astype(str).str.strip()
+        if len(values):
+            yield col, values
+
+
+def to_number(series: pd.Series) -> pd.Series:
+    """Numbers from text like "$52,000" or "10%" (blank where it won't convert)."""
+    if pd.api.types.is_numeric_dtype(series):
+        return pd.to_numeric(series, errors="coerce").astype("float64")
+    text = series.astype("string").str.replace(TEXT_NUMBER_JUNK, "", regex=True)
+    return pd.to_numeric(text, errors="coerce").astype("float64")
+
+
+def text_number_columns(df: pd.DataFrame) -> dict:
+    """
+    Text columns holding numbers, like "$52,000" or "10%": some values carry a currency
+    sign, separator, or percent sign, and at least 95% of the non-blank values convert once
+    those are removed. A column
+    with a leading zero ("02139") stays text: zip codes and IDs. Returns, per column, the
+    characters to remove and the values that won't convert.
+    """
+    found = {}
+    for col, values in _text_columns(df):
+        if values.str.match(r"^-?0\d").any():
+            continue
+        # Only text that needs cleaning: plain numbers in a CSV are already read as numbers.
+        strip = sorted({c for v in values for c in v if c in "$€£¥,%"}, key="$€£¥,%".index)
+        numbers = to_number(values)
+        if strip and numbers.notna().mean() >= 0.95:
+            found[col] = {"strip": strip, "unconvertible": values[numbers.isna()].tolist()}
+    return found
+
+
+def date_columns(df: pd.DataFrame) -> dict:
+    """
+    Text columns holding dates in exactly one of DATE_FORMATS (at least 95% of the non-blank
+    values parse). A column that fits two formats, such as 03/04/2024 (March 4 or April 3),
+    is left alone. Returns the format per column.
+    """
+    found = {}
+    for col, values in _text_columns(df):
+        fits = [f for f in DATE_FORMATS if pd.to_datetime(values, format=f, errors="coerce").notna().mean() >= 0.95]
+        if len(fits) == 1:
+            found[col] = fits[0]
+    return found
+
+
 def whole_number_columns(df: pd.DataFrame) -> list:
     """Numeric (not True/False) columns whose non-blank values are all whole numbers."""
     columns = []
@@ -250,6 +306,31 @@ def check_cleaned_data(raw: pd.DataFrame, cleaned: pd.DataFrame, fill_missing: b
         if len(outside):
             low, high = known_ranges[col]
             failures.append(f"Column '{col}' still has values outside {low:g} to {high:g}; set them to NA (np.nan).")
+
+    rows = raw.index.intersection(cleaned.index)
+    for col, info in text_number_columns(raw).items():
+        if col not in cleaned.columns:
+            continue
+        expected, actual = to_number(raw.loc[rows, col]), cleaned.loc[rows, col]
+        both = expected.notna() & actual.notna()
+        numeric = pd.api.types.is_numeric_dtype(actual)
+        if (not numeric or not np.isclose(expected[both], pd.to_numeric(actual[both]).astype("float64")).all()
+                or (not fill_missing and (expected.notna() & actual.isna()).any())):
+            remove = ", ".join(f'"{c}"' for c in info["strip"])
+            failures.append(
+                f"Column '{col}' should hold the numbers in its text: remove {remove} and use "
+                "pd.to_numeric(errors='coerce'), keeping every value that converts."
+            )
+    for col, fmt in date_columns(raw).items():
+        if col not in cleaned.columns:
+            continue
+        expected, actual = pd.to_datetime(raw.loc[rows, col], format=fmt, errors="coerce"), cleaned.loc[rows, col]
+        both = expected.notna() & actual.notna()
+        if (not pd.api.types.is_datetime64_any_dtype(actual) or not (expected[both] == actual[both]).all()
+                or (not fill_missing and (expected.notna() & actual.isna()).any())):
+            failures.append(
+                f"Column '{col}' should hold dates: use pd.to_datetime(df['{col}'], format=\"{fmt}\", errors='coerce')."
+            )
 
     if cleaned.index.has_duplicates or not cleaned.index.isin(raw.index).all():
         failures.append("Keep the original row index; don't reset or renumber it (never call reset_index()).")
@@ -427,10 +508,11 @@ def cleaning_changes(raw: pd.DataFrame, cleaned: pd.DataFrame) -> dict:
     cells = []
     for col in kept:
         before, after = raw.loc[rows, col], cleaned.loc[rows, col]
-        before_num = pd.to_numeric(before, errors="coerce").astype("float64")
-        after_num = pd.to_numeric(after, errors="coerce").astype("float64")
+        before_num, after_num = to_number(before), to_number(after)
         same_number = before_num.notna() & after_num.notna() & np.isclose(before_num, after_num)
         same_text = before.astype(str) == after.astype(str)
+        if pd.api.types.is_datetime64_any_dtype(after):  # text dates converted to real dates
+            same_text |= pd.to_datetime(before, errors="coerce", format="mixed") == after
         both_blank, one_blank = before.isna() & after.isna(), before.isna() ^ after.isna()
         changed = ~both_blank & (one_blank | ~(same_text | same_number))
         for row in changed.index[changed.to_numpy()]:
@@ -473,6 +555,11 @@ def quality_issues(df: pd.DataFrame, known_ranges: dict = None) -> list:
             f"{mostly_blank} row with more than half its fields blank" if mostly_blank == 1
             else f"{mostly_blank} rows with more than half their fields blank"
         )
+
+    for col in text_number_columns(df):
+        issues.append(f'{col}: numbers stored as text (for example "{df[col].dropna().iloc[0]}"), to be converted')
+    for col in date_columns(df):
+        issues.append(f'{col}: dates stored as text (for example "{df[col].dropna().iloc[0]}"), to be converted')
 
     for col, outside in values_outside_ranges(df, known_ranges).items():
         if len(outside):

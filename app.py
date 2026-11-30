@@ -222,7 +222,8 @@ if defaults:
 
 st.markdown("**Issues found**")
 issues = quality_issues(df_raw, known_ranges)
-st.markdown("\n".join(f"- {issue}" for issue in issues) if issues else "No issues found.")
+# "\$" keeps Streamlit from reading text between two dollar signs as math.
+st.markdown("\n".join(f"- {issue}".replace("$", "\\$") for issue in issues) if issues else "No issues found.")
 
 # Run the agent only when "Clean data" is clicked; keep the result between clicks
 if clean_clicked:

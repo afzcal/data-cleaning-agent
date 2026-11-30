@@ -17,6 +17,8 @@ from .utils import (
     check_cleaned_data,
     cleaning_report,
     outlier_bounds,
+    text_number_columns,
+    date_columns,
 )
 
 # Setup
@@ -26,12 +28,14 @@ LOG_PATH = os.path.join(os.getcwd(), "logs/")
 OUTLIER_ACTIONS = ("nothing", "set_na", "winsorize")
 
 
-def build_cleaning_steps(fill_missing: bool, outlier_action: str, bounds: dict = None, known_ranges: dict = None) -> str:
+def build_cleaning_steps(fill_missing: bool, outlier_action: str, bounds: dict = None, known_ranges: dict = None,
+                         text_numbers: dict = None, dates: dict = None) -> str:
     """
     The numbered cleaning steps for the prompt, worded for the settings. `bounds` is
     utils.outlier_bounds() of the input: the outlier bounds and winsorizing caps are
     computed in Python and handed to the LLM, which only has to apply them.
-    `known_ranges` maps columns to their valid (low, high) range.
+    `known_ranges` maps columns to their valid (low, high) range. `text_numbers` and `dates`
+    are utils.text_number_columns() and utils.date_columns() of the input.
     """
     bounds = bounds or {}
     if outlier_action == "nothing":
@@ -62,6 +66,16 @@ def build_cleaning_steps(fill_missing: bool, outlier_action: str, bounds: dict =
     steps = [
         "Before changing anything, find the whole-number columns in the input: numeric columns (not True/False) "
         "whose non-blank values are all whole numbers.",
+        *([
+            "Convert these text columns to numbers: remove the listed characters and spaces, then use "
+            "pd.to_numeric(errors=\"coerce\"); a value that still won't convert becomes blank: "
+            + ", ".join(f"{col} (remove {', '.join(chr(34) + c + chr(34) for c in info['strip'])})"
+                        for col, info in text_numbers.items()) + "."
+        ] if text_numbers else []),
+        *([
+            "Convert these text columns to dates with pd.to_datetime(df[col], format=..., errors=\"coerce\"): "
+            + ", ".join(f'{col}: format "{fmt}"' for col, fmt in dates.items()) + "."
+        ] if dates else []),
         "Remove columns with more than 40% missing values.",
         "Remove rows where more than half of the remaining fields are blank.",
         "Remove duplicate rows.",
@@ -332,6 +346,8 @@ def make_lightweight_data_cleaning_agent(
             state.get("outlier_action", "nothing"),
             outlier_bounds(df, skip=state.get("known_ranges") or {}),
             state.get("known_ranges"),
+            text_number_columns(df),
+            date_columns(df),
         )
         response = data_cleaning_agent.invoke({
             "user_instructions": state.get("user_instructions") or "Follow the basic cleaning steps.",
