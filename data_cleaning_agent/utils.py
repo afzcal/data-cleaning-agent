@@ -237,18 +237,22 @@ def text_number_columns(df: pd.DataFrame) -> dict:
     """
     found = {}
     for col, values in _text_columns(df):
-        if values.str.match(r"^-?0\d").any():
+        # Each distinct value is tested once (much faster on large files), weighted by its count.
+        counts = values.value_counts()
+        distinct = counts.index.to_series()
+        if distinct.str.match(r"^-?0\d").any():
             continue
         # A comma must be a thousands separator ("1,234"): "3,5" or "1,3" isn't a number to strip.
-        no_signs = values.str.replace(r"[\s$€£¥%]", "", regex=True)
+        no_signs = distinct.str.replace(r"[\s$€£¥%]", "", regex=True)
         with_comma = no_signs[no_signs.str.contains(",", regex=False)]
         if not with_comma.str.fullmatch(r"-?\d{1,3}(,\d{3})+(\.\d+)?").all():
             continue
         # Only text that needs cleaning: plain numbers in a CSV are already read as numbers.
-        strip = sorted({c for v in values for c in v if c in "$€£¥,%"}, key="$€£¥,%".index)
-        numbers = to_number(values)
-        if strip and numbers.notna().mean() >= 0.95:
-            found[col] = {"strip": strip, "unconvertible": values[numbers.isna()].tolist()}
+        strip = sorted({c for v in distinct for c in v if c in "$€£¥,%"}, key="$€£¥,%".index)
+        converts = to_number(distinct).notna().to_numpy()
+        if strip and counts[converts].sum() >= 0.95 * len(values):
+            bad = set(distinct[~converts])
+            found[col] = {"strip": strip, "unconvertible": values[values.isin(bad)].tolist()}
     return found
 
 
@@ -260,7 +264,10 @@ def date_columns(df: pd.DataFrame) -> dict:
     """
     found = {}
     for col, values in _text_columns(df):
-        fits = [f for f in DATE_FORMATS if pd.to_datetime(values, format=f, errors="coerce").notna().mean() >= 0.95]
+        # Each distinct value is parsed once (much faster on large files), weighted by its count.
+        counts = values.value_counts()
+        fits = [f for f in DATE_FORMATS
+                if counts[pd.to_datetime(counts.index, format=f, errors="coerce").notna()].sum() >= 0.95 * len(values)]
         if len(fits) == 1:
             found[col] = fits[0]
     return found
