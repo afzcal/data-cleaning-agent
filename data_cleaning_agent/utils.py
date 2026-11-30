@@ -372,10 +372,21 @@ def check_cleaned_data(raw: pd.DataFrame, cleaned: pd.DataFrame, fill_missing: b
             expected, actual = expected[~treated], actual[~treated]
         both = expected.notna() & actual.notna()
         numeric = pd.api.types.is_numeric_dtype(actual)
-        if (not numeric
-                or not np.isclose(expected[both], pd.to_numeric(actual[both]).astype("float64"), rtol=0, atol=1e-9).all()
-                or (not fill_missing and (expected.notna() & actual.isna()).any())):
-            failures.append(f"Column '{col}' should hold the numbers in its text: {how}, keeping every value that converts.")
+        # The rows that are wrong: still text, a different number, or (blanks kept) blanked.
+        wrong = actual.notna() if not numeric else pd.Series(False, index=expected.index)
+        if numeric:
+            wrong[both] = ~np.isclose(expected[both], pd.to_numeric(actual[both]).astype("float64"), rtol=0, atol=1e-9)
+        if not fill_missing:
+            wrong |= expected.notna() & actual.isna()
+        if not numeric or wrong.any():
+            message = f"Column '{col}' should hold the numbers in its text: {how}, keeping every value that converts."
+            if wrong.any():
+                # The first wrong value, so the fix knows what it got wrong, not only the rule.
+                row = wrong.idxmax()
+                got = actual[row]
+                got = "blank" if pd.isna(got) else (f'"{got}"' if isinstance(got, str) else _show(got))
+                message += f' Row {row}: "{raw.at[row, col]}" should be {_show(expected[row])}, got {got}.'
+            failures.append(message)
     for col, fmt in dates.items():
         how = f"use pd.to_datetime(df['{col}'], format=\"{fmt}\", errors='coerce')"
         if col not in cleaned.columns:

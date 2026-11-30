@@ -146,3 +146,13 @@ def test_issues_metrics_and_report_count_outliers_in_converted_columns():
     assert quality_metrics(raw)["outliers"] == 1
     report = cleaning_report(raw, converted(raw), "set_na")
     assert report["outliers"].set_index("column").loc["salary", "max_before"] == 900000
+
+
+def test_conversion_message_names_the_first_wrong_value():
+    def message(cleaned):
+        return next(f for f in check_cleaned_data(RAW, cleaned, False, "nothing") if "should hold the numbers" in f)
+
+    assert message(converted().assign(discount=lambda d: d["discount"] * 100)).endswith(
+        'Row 0: "10%" should be 0.1, got 10.')
+    assert message(converted().assign(salary=RAW["salary"])).endswith('Row 0: "$52,000" should be 52000, got "$52,000".')
+    assert message(converted().assign(salary=np.nan)).endswith('Row 0: "$52,000" should be 52000, got blank.')
