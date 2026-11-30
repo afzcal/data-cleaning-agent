@@ -140,7 +140,9 @@ st.session_state.setdefault("uploader_key", 0)
 uploaded_file = st.file_uploader("Upload CSV file", type=["csv"], key=f"uploader_{st.session_state.uploader_key}")
 if uploaded_file:
     st.session_state.pop("picked", None)
-    file_key = (uploaded_file.name, uploaded_file.size)
+    # Every upload gets its own id, so re-uploading an edited file with the same name and size
+    # still clears the old results.
+    file_key = uploaded_file.file_id
     if RECENT_DIR and st.session_state.get("saved_key") != file_key:
         Path(RECENT_DIR).mkdir(exist_ok=True)
         copy = Path(RECENT_DIR) / Path(uploaded_file.name).name
