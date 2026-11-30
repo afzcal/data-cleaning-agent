@@ -20,6 +20,7 @@ from .utils import (
     text_number_columns,
     date_columns,
     with_conversions,
+    exact_number,
     PERCENT_STEP,
 )
 
@@ -45,7 +46,8 @@ def build_cleaning_steps(fill_missing: bool, outlier_action: str, bounds: dict =
     elif not bounds:
         outliers = "No column has outliers; leave every value unchanged."
     elif outlier_action == "set_na":
-        limits = ", ".join(f"{col}: below {b['lower']:g} or above {b['upper']:g}" for col, b in bounds.items())
+        limits = ", ".join(f"{col}: below {exact_number(b['lower'])} or above {exact_number(b['upper'])}"
+                           for col, b in bounds.items())
         outliers = f"Set these outliers to NA (np.nan) and change nothing else: {limits}."
     else:
         caps = ", ".join(f"{col}: lower={b['cap_low']!r}, upper={b['cap_high']!r}" for col, b in bounds.items())
@@ -73,7 +75,7 @@ def build_cleaning_steps(fill_missing: bool, outlier_action: str, bounds: dict =
             "Convert these text columns to numbers: remove the listed characters and spaces, then use "
             "pd.to_numeric(errors=\"coerce\"); a value that still won't convert becomes blank: "
             + ", ".join(f"{col} (remove {', '.join(chr(34) + c + chr(34) for c in info['strip'])}"
-                        + (f", {PERCENT_STEP}" if "%" in info["strip"] else "") + ")"
+                        + (f", {PERCENT_STEP}" if info["percent"] else "") + ")"
                         for col, info in text_numbers.items()) + "."
         ] if text_numbers else []),
         *([

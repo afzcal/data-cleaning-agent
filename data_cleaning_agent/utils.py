@@ -109,6 +109,12 @@ def execute_agent_code(state, data_key, code_snippet_key, result_key, error_key,
                     f"rows share a row label ({', '.join(map(str, repeated[:3]))}); keep the original row "
                     "index, and don't add or copy rows."
                 )
+            repeated = output.columns[output.columns.duplicated()].unique().tolist()
+            if repeated:
+                raise ValueError(
+                    f"columns share a column name ({', '.join(map(str, repeated[:3]))}); give each column its "
+                    "own name (flag columns are named <column>_missing)."
+                )
             output = output.to_dict()
         result = output
     except Exception as e:
@@ -214,17 +220,23 @@ def _text_columns(df: pd.DataFrame):
 
 def to_number(series: pd.Series) -> pd.Series:
     """
-    Numbers from text like "$52,000" or "10%" (blank where it won't convert). A column with
-    a percent sign holds percentages, which become proportions: "10%" is 0.1.
+    Numbers from text like "$52,000" or "10%" (blank where it won't convert). A value with a
+    percent sign is a percentage and becomes a proportion: "10%" is 0.1, and "0.2" stays 0.2.
     """
     if pd.api.types.is_numeric_dtype(series):
         return pd.to_numeric(series, errors="coerce").astype("float64")
     text = series.astype("string")
     numbers = pd.to_numeric(text.str.replace(TEXT_NUMBER_JUNK, "", regex=True), errors="coerce").astype("float64")
-    return numbers / 100 if text.str.contains("%", regex=False).any() else numbers
+    percent = text.str.contains("%", regex=False).fillna(False).to_numpy(dtype=bool)
+    return numbers.where(~percent, numbers / 100)
 
 
-PERCENT_STEP = "then divide by 100: 10% becomes 0.1"
+PERCENT_STEP = "then divide the values that had a % sign by 100: 10% becomes 0.1"
+
+
+def exact_number(x) -> str:
+    """A number written out in full, with no rounding: 1258032.125, 0.00005, 91150."""
+    return np.format_float_positional(float(x), trim="-")
 
 
 def text_number_columns(df: pd.DataFrame) -> dict:
@@ -233,7 +245,8 @@ def text_number_columns(df: pd.DataFrame) -> dict:
     sign, separator, or percent sign, and at least 95% of the non-blank values convert once
     those are removed. A column
     with a leading zero ("02139") stays text: zip codes and IDs. Returns, per column, the
-    characters to remove and the values that won't convert.
+    characters to remove, whether any value that converts is a percentage, and the values
+    that won't convert.
     """
     found = {}
     for col, values in _text_columns(df):
@@ -252,7 +265,11 @@ def text_number_columns(df: pd.DataFrame) -> dict:
         converts = to_number(distinct).notna().to_numpy()
         if strip and counts[converts].sum() >= 0.95 * len(values):
             bad = set(distinct[~converts])
-            found[col] = {"strip": strip, "unconvertible": values[values.isin(bad)].tolist()}
+            found[col] = {
+                "strip": strip,
+                "percent": bool(distinct[converts].str.contains("%", regex=False).any()),
+                "unconvertible": values[values.isin(bad)].tolist(),
+            }
     return found
 
 
@@ -360,7 +377,7 @@ def check_cleaned_data(raw: pd.DataFrame, cleaned: pd.DataFrame, fill_missing: b
     for col, info in text_numbers.items():
         remove = ", ".join(f'"{c}"' for c in info["strip"])
         how = f"remove {remove} (str.replace with regex=False) and use pd.to_numeric(errors='coerce')"
-        if "%" in info["strip"]:
+        if info["percent"]:
             how += f", {PERCENT_STEP}"
         if col not in cleaned.columns:
             if converted[col].isna().mean() <= 0.4:
@@ -377,12 +394,14 @@ def check_cleaned_data(raw: pd.DataFrame, cleaned: pd.DataFrame, fill_missing: b
             if high is not None:
                 treated |= expected > high
             expected, actual = expected[~treated], actual[~treated]
-        both = expected.notna() & actual.notna()
         numeric = pd.api.types.is_numeric_dtype(actual)
         # The rows that are wrong: still text, a different number, or (blanks kept) blanked.
-        wrong = actual.notna() if not numeric else pd.Series(False, index=expected.index)
-        if numeric:
-            wrong[both] = ~np.isclose(expected[both], pd.to_numeric(actual[both]).astype("float64"), rtol=0, atol=1e-9)
+        got = pd.to_numeric(actual, errors="coerce").astype("float64")
+        both = expected.notna() & got.notna()
+        wrong = pd.Series(False, index=expected.index)
+        wrong[both] = ~np.isclose(expected[both], got[both], rtol=0, atol=1e-9)
+        if not numeric:
+            wrong |= actual.map(lambda v: isinstance(v, str))
         if not fill_missing:
             wrong |= expected.notna() & actual.isna()
         if not numeric or wrong.any():
@@ -391,8 +410,8 @@ def check_cleaned_data(raw: pd.DataFrame, cleaned: pd.DataFrame, fill_missing: b
                 # The first wrong value, so the fix knows what it got wrong, not only the rule.
                 row = wrong.idxmax()
                 got = actual[row]
-                got = "blank" if pd.isna(got) else (f'"{got}"' if isinstance(got, str) else _show(got))
-                message += f' Row {row}: "{raw.at[row, col]}" should be {_show(expected[row])}, got {got}.'
+                got = "blank" if pd.isna(got) else (f'"{got}"' if isinstance(got, str) else exact_number(got))
+                message += f' Row {row}: "{raw.at[row, col]}" should be {exact_number(expected[row])}, got {got}.'
             failures.append(message)
     for col, fmt in dates.items():
         how = f"use pd.to_datetime(df['{col}'], format=\"{fmt}\", errors='coerce')"
@@ -479,7 +498,7 @@ def check_cleaned_data(raw: pd.DataFrame, cleaned: pd.DataFrame, fill_missing: b
             values = pd.to_numeric(cleaned[col], errors="coerce")
             if outlier_action == "set_na":
                 low, high = b["lower"], b["upper"]
-                rule = f"set to NA (keep values within {low:.2f} to {high:.2f})"
+                rule = f"set to NA (keep values within {exact_number(low)} to {exact_number(high)})"
             else:
                 low, high = b["cap_low"], b["cap_high"]
                 rule = f"capped (low cap: {low}, high cap: {high})"
@@ -638,7 +657,7 @@ def quality_issues(df: pd.DataFrame, known_ranges: dict = None) -> list:
 
     text_numbers, dates = text_number_columns(df), date_columns(df)
     for col, info in text_numbers.items():
-        kind, to = ("percentages", " to proportions (10% becomes 0.1)") if "%" in info["strip"] else ("numbers", "")
+        kind, to = ("percentages", " to proportions (10% becomes 0.1)") if info["percent"] else ("numbers", "")
         issues.append(f'{col}: {kind} stored as text (for example "{df[col].dropna().iloc[0]}"), to be converted{to}'
                       + wont_convert(info["unconvertible"]))
     for col, fmt in dates.items():
@@ -657,7 +676,7 @@ def quality_issues(df: pd.DataFrame, known_ranges: dict = None) -> list:
             )
 
     for col, b in outlier_bounds(with_conversions(df, text_numbers, dates), skip=known_ranges or {}).items():
-        lower, upper = f"{round(b['lower'], 2):g}", f"{round(b['upper'], 2):g}"
+        lower, upper = exact_number(b["lower"]), exact_number(b["upper"])
         if b["n_low"] and b["n_high"]:
             issues.append(f"{col}: {b['n_low']} low and {b['n_high']} high outliers (outside {lower} to {upper})")
         elif b["n_high"]:

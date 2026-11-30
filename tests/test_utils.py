@@ -204,7 +204,7 @@ def test_quality_issues_none_on_clean_data():
 
 def test_quality_issues_outliers_on_both_sides():
     df = pd.DataFrame({"score": [15.0, 80.5, 81.0, 82.5, 83.0, 84.0, 85.5, 86.0, 87.0, 250.0]})
-    assert quality_issues(df) == ["score: 1 low and 1 high outliers (outside 74.62 to 92.62)"]
+    assert quality_issues(df) == ["score: 1 low and 1 high outliers (outside 74.625 to 92.625)"]
 
 
 def test_check_winsorize_only_moves_values_beyond_the_cap():

@@ -71,7 +71,7 @@ def test_check_rejects_blanking_values_that_convert():
 def test_steps_name_the_columns_and_the_conversion():
     steps = build_cleaning_steps(False, "nothing", text_numbers=text_number_columns(RAW), dates=date_columns(RAW))
     assert 'salary (remove "$", ",")' in steps
-    assert 'discount (remove "%", then divide by 100: 10% becomes 0.1)' in steps
+    assert 'discount (remove "%", then divide the values that had a % sign by 100: 10% becomes 0.1)' in steps
     assert 'joined: format "%Y-%m-%d"' in steps
     assert steps.splitlines()[0].startswith("1. Before changing anything, find the whole-number columns")
 
