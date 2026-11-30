@@ -364,7 +364,11 @@ def check_cleaned_data(raw: pd.DataFrame, cleaned: pd.DataFrame, fill_missing: b
             # Values beyond the outlier limits are the outlier step's to change; its check covers them.
             b = bounds[col]
             low, high = (b["lower"], b["upper"]) if outlier_action == "set_na" else (b["cap_low"], b["cap_high"])
-            treated = ((expected < low) if low is not None else False) | ((expected > high) if high is not None else False)
+            treated = pd.Series(False, index=expected.index)
+            if low is not None:
+                treated |= expected < low
+            if high is not None:
+                treated |= expected > high
             expected, actual = expected[~treated], actual[~treated]
         both = expected.notna() & actual.notna()
         numeric = pd.api.types.is_numeric_dtype(actual)
